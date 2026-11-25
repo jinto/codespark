@@ -111,6 +111,22 @@ final class ProjectFlowTests: XCTestCase {
         return model
     }
 
+    /// The project just added is the one you are about to work in — it lands
+    /// where the eye starts, not under every project you already had, and a
+    /// relaunch keeps it there.
+    @MainActor
+    func test_an_added_project_lands_on_top_and_stays_there() async {
+        let defaults = isolatedDefaults()
+        let model = await modelWithProjects(["a", "b"], defaults: defaults)
+
+        await model.createProject(name: "new", path: "/tmp/new")
+
+        let added = try? XCTUnwrap(model.selection.id)
+        XCTAssertEqual(model.orderedProjects.map(\.id), [added, "a", "b"].compactMap { $0 })
+        XCTAssertEqual(defaults.string(forKey: StorageKeys.projectOrder)?.split(separator: ",").first.map(String.init),
+                       added)
+    }
+
     @MainActor
     func test_dropping_before_a_project_inserts_there() async {
         let model = await modelWithProjects(["a", "b", "c"])
@@ -260,5 +276,32 @@ final class ProjectFlowTests: XCTestCase {
 
         model.moveGroup(id: side, by: -1)
         XCTAssertEqual(model.projectGroups.groups.map(\.id), [side, work], "the top stays put")
+    }
+}
+
+final class SidebarDragAutoscrollTests: XCTestCase {
+    private let height: CGFloat = 600
+
+    func test_the_middle_of_the_list_does_not_scroll() {
+        XCTAssertEqual(SidebarDragAutoscroll.step(fromTop: 300, height: height), 0)
+    }
+
+    func test_the_edges_scroll_towards_themselves_faster_the_deeper_you_go() {
+        let nearTop = SidebarDragAutoscroll.step(fromTop: 30, height: height)
+        let atTop = SidebarDragAutoscroll.step(fromTop: 0, height: height)
+        XCTAssertLessThan(nearTop, 0, "the top edge scrolls up")
+        XCTAssertLessThan(atTop, nearTop, "deeper into the band is faster")
+
+        let nearBottom = SidebarDragAutoscroll.step(fromTop: height - 30, height: height)
+        XCTAssertGreaterThan(nearBottom, 0, "the bottom edge scrolls down")
+        XCTAssertEqual(nearBottom, -nearTop, accuracy: 0.001, "both edges feel the same")
+    }
+
+    /// Past the edge (over the toolbar or the footer) is the strongest ask.
+    func test_overshooting_the_edge_is_full_speed_not_more() {
+        XCTAssertEqual(SidebarDragAutoscroll.step(fromTop: -200, height: height),
+                       -SidebarDragAutoscroll.maxStep)
+        XCTAssertEqual(SidebarDragAutoscroll.step(fromTop: height + 200, height: height),
+                       SidebarDragAutoscroll.maxStep)
     }
 }

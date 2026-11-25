@@ -366,7 +366,7 @@ libghostty는 `resources_dir`이 있으면 **무조건** `TERM=xterm-ghostty`를
 
 ## Remote Folder Picker
 
-SSH 프로젝트의 **기본 폴더는 URI의 경로 부분**이다(`ssh://user@host:port/경로`). New SSH Project 시트의 `Browse…`가 원격을 훑어 그 칸을 채우면 나머지는 기존 길을 그대로 탄다 — `createProject`가 URI로 저장하고, `startSession`이 `ssh -t 'cd 경로 && exec $SHELL'`로 연다. `RemoteDirectoryLister`가 목록을, `RemoteFolderPickerSheet`/`RemoteFolderPickerModel`이 화면을 맡는다.
+SSH 프로젝트의 **기본 폴더는 URI의 경로 부분**이다(`ssh://user@host:port/경로`). Add SSH Project 시트의 `Browse…`가 원격을 훑어 그 칸을 채우면 나머지는 기존 길을 그대로 탄다 — `createProject`가 URI로 저장하고, `startSession`이 `ssh -t 'cd 경로 && exec $SHELL'`로 연다. `RemoteDirectoryLister`가 목록을, `RemoteFolderPickerSheet`/`RemoteFolderPickerModel`이 화면을 맡는다.
 
 - **원격 셸이 한 번 더 파싱한다**: ssh는 뒤따르는 인자를 공백으로 이어 붙여 원격 *로그인 셸*에 넘긴다. 그 셸은 우리가 못 고른다 — csh는 따옴표 안 줄바꿈을 거부하고 `!`를 따옴표 안에서도 확장하며, fish는 홑따옴표 안 `\'`·`\\`를 이스케이프로 읽고, xonsh는 겹친 `'\''`를 문법 오류로 낸다. 따옴표로 감싼 스크립트는 sh처럼 따옴표를 읽는 셸에서만 산다. 그래서 원격 스크립트는 전부 **`RemoteShell.posixCommand`** 하나로 보낸다: 스크립트를 base64로 실어 `/bin/sh -c 'd=…; eval "$(… | base64 -d || … base64 -D)"'` — 이 단어엔 어떤 셸에도 특별한 글자가 없다(탭·폴더 피커·원격 git·원격 claude 생성 모두).
   - **대가: 원격에 `base64`가 있어야 한다**(GNU coreutils·BusyBox·macOS 모두 있다; `-D`는 옛 macOS용 폴백). 없으면 탭이 아예 안 열린다.

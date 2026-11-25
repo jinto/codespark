@@ -14,7 +14,7 @@ struct NewSSHProjectSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("New SSH Project")
+            Text("Add SSH Project")
                 .font(.headline)
 
             VStack(alignment: .leading, spacing: 4) {
@@ -79,7 +79,7 @@ struct NewSSHProjectSheet: View {
                 Button("Cancel", action: onCancel)
                     .keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Create", action: onCreate)
+                Button("Add", action: onCreate)
                     .keyboardShortcut(.defaultAction)
                     .disabled(host.isEmpty)
             }

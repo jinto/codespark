@@ -483,8 +483,8 @@ final class AppModel: ObservableObject {
         panel.canChooseFiles = false
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
-        panel.message = "Select a folder for the new project"
-        panel.prompt = "Select"
+        panel.message = "Choose a folder to add as a project"
+        panel.prompt = "Add"
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let path = url.path
@@ -506,7 +506,7 @@ final class AppModel: ObservableObject {
                 hasInterruptedSessions: false,
                 liveSessionDetails: []
             )
-            projects.append(newProject)
+            projects.insert(newProject, at: 0)
             persistProjectOrder()
             await selectProject(id: newID)
             await newSession()

@@ -22,6 +22,7 @@ struct SidebarView: View {
     /// The row a dragged *tab* is over — a project id or a worktree path.
     /// Only rows on the tab's host ever set it, so lighting up is the offer.
     @State private var sessionDropRowID: String?
+    @State private var autoscroller = SidebarDragAutoscroller()
 
     /// Whether the drag in flight carries a tab. A hover cannot read the
     /// payload — only the drop can — but the highlight must choose between
@@ -76,7 +77,7 @@ struct SidebarView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
-                        Button("New Project...") {
+                        Button("Add Project...") {
                             sshHost = ""; sshUser = ""; sshPort = ""; sshRemotePath = ""
                             model.showNewProjectSheet = true
                         }
@@ -143,6 +144,11 @@ struct SidebarView: View {
                 // Fills the viewport when the list is shorter, so the space under
                 // the last row belongs to the list — and is a drop target.
                 .frame(minHeight: proxy.size.height, alignment: .top)
+                .background(EnclosingScrollViewReader { autoscroller.scrollView = $0 })
+            }
+            // A row lighting up is the one sign a drag is over the list.
+            .onChange(of: dropTarget != nil || sessionDropRowID != nil) { _, dragging in
+                if dragging { autoscroller.begin() }
             }
             .onAppear {
                 hotkeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) { event in
@@ -966,7 +972,7 @@ struct NewProjectSheet: View {
 
     private var chooser: some View {
         VStack(alignment: .leading, spacing: 16) {
-            Text("New Project")
+            Text("Add Project")
                 .font(.headline)
 
             VStack(spacing: 8) {
@@ -1103,6 +1109,94 @@ private struct ChangeRemoteFolderSheet: View {
                 },
                 onCancel: { isBrowsing = false }
             )
+        }
+    }
+}
+
+/// How far a drag held near the list's edge scrolls it per tick.
+///
+/// AppKit already autoscrolls a drag, but slowly enough that a long sidebar
+/// takes seconds to cross — this runs on top of it. Pure so the feel is one
+/// constant and a test, not a guess buried in a timer.
+enum SidebarDragAutoscroll {
+    /// How deep the hot strip at each edge is.
+    static let band: CGFloat = 56
+    /// Points per tick at the very edge (60 ticks a second ≈ 1500pt/s).
+    static let maxStep: CGFloat = 25
+
+    /// `fromTop` is the pointer's distance below the viewport's top edge;
+    /// negative is above it. Up is negative.
+    static func step(fromTop y: CGFloat, height: CGFloat) -> CGFloat {
+        if y < band { return -maxStep * min(1, (band - y) / band) }
+        let fromBottom = height - y
+        if fromBottom < band { return maxStep * min(1, (band - fromBottom) / band) }
+        return 0
+    }
+}
+
+/// Scrolls the sidebar's own `NSScrollView` while a drag is held at its edge.
+///
+/// No edge-strip drop targets: the innermost `dropDestination` wins every
+/// drag and swallows what it cannot read, so a strip would eat drops meant
+/// for the rows under it. This reads the pointer instead and touches nothing
+/// in the drop path. It starts when a row lights up for a drag and stops by
+/// itself once the mouse button is up — the drag is over then, wherever it
+/// ended.
+@MainActor
+final class SidebarDragAutoscroller {
+    weak var scrollView: NSScrollView?
+    private var timer: Timer?
+
+    func begin() {
+        guard timer == nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.tick() }
+        }
+    }
+
+    private func tick() {
+        guard NSEvent.pressedMouseButtons & 1 != 0,
+              let scrollView, let window = scrollView.window,
+              let document = scrollView.documentView else {
+            timer?.invalidate()
+            timer = nil
+            return
+        }
+        let point = scrollView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        // Only while the pointer is over the sidebar's column: a drag carried
+        // off to the terminal is not asking the list to move.
+        guard point.x >= 0, point.x <= scrollView.bounds.width else { return }
+        let fromTop = scrollView.isFlipped ? point.y : scrollView.bounds.height - point.y
+        let step = SidebarDragAutoscroll.step(fromTop: fromTop, height: scrollView.bounds.height)
+        guard step != 0 else { return }
+
+        let clip = scrollView.contentView
+        let maxY = max(0, document.frame.height - clip.bounds.height)
+        var origin = clip.bounds.origin
+        origin.y = min(maxY, max(0, origin.y + (clip.isFlipped ? step : -step)))
+        guard origin.y != clip.bounds.origin.y else { return }
+        clip.scroll(to: origin)
+        scrollView.reflectScrolledClipView(clip)
+    }
+}
+
+/// Hands over the `NSScrollView` SwiftUI built for the `ScrollView` it sits in.
+struct EnclosingScrollViewReader: NSViewRepresentable {
+    let onFind: (NSScrollView) -> Void
+
+    func makeNSView(context: Context) -> NSView { Probe(onFind: onFind) }
+    func updateNSView(_ nsView: NSView, context: Context) {}
+
+    private final class Probe: NSView {
+        let onFind: (NSScrollView) -> Void
+        init(onFind: @escaping (NSScrollView) -> Void) {
+            self.onFind = onFind
+            super.init(frame: .zero)
+        }
+        required init?(coder: NSCoder) { fatalError() }
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let scrollView = enclosingScrollView { onFind(scrollView) }
         }
     }
 }

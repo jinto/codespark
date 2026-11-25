@@ -156,40 +156,6 @@ final class AppModelTests: XCTestCase {
     }
 
     @MainActor
-    func test_create_project_inserts_below_active() async {
-        let client = MockProjectCoreClient(
-            summaries: [
-                ProjectSummaryViewData(id: "ws-1", name: "Project 1", path: "", transport: "local", liveSessions: 0, recentlyClosedSessions: 0, hasInterruptedSessions: false, liveSessionDetails: []),
-                ProjectSummaryViewData(id: "ws-2", name: "Project 2", path: "", transport: "local", liveSessions: 0, recentlyClosedSessions: 0, hasInterruptedSessions: false, liveSessionDetails: [])
-            ],
-            details: [
-                ProjectDetailViewData(
-                    id: "ws-1",
-                    name: "Project 1",
-                    path: "",
-                    transport: "local",
-                    liveSessions: []
-                ),
-                ProjectDetailViewData(
-                    id: "mock-project-id",
-                    name: "Project 3",
-                    path: "",
-                    transport: "local",
-                    liveSessions: []
-                )
-            ]
-        )
-        let model = AppModel(core: client)
-
-        await model.load()
-        await model.selectProject(id: "ws-1")
-        await model.createProject(name: "Project 3")
-
-        XCTAssertEqual(model.projects.map(\.id), ["ws-1", "ws-2", "mock-project-id"])
-        XCTAssertEqual(model.projects[2].name, "Project 3")
-    }
-
-    @MainActor
     func test_a_folder_that_is_already_a_project_is_not_added_twice() async {
         let client = MockProjectCoreClient(summaries: [
             ProjectSummaryViewData(id: "ws-1", name: "proj", path: "/tmp/proj", transport: "local", liveSessions: 0, recentlyClosedSessions: 0, hasInterruptedSessions: false, liveSessionDetails: []),

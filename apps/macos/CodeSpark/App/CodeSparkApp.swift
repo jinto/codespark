@@ -71,7 +71,7 @@ struct CodeSparkApp: App {
         .windowResizability(.contentMinSize)
         .commands {
             CommandGroup(replacing: .newItem) {
-                Button("New Project...") {
+                Button("Add Project...") {
                     model.showNewProjectSheet = true
                 }
                 .keyboardShortcut(.newProject)
