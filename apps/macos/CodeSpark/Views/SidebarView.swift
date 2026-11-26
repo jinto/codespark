@@ -1120,16 +1120,22 @@ private struct ChangeRemoteFolderSheet: View {
 /// constant and a test, not a guess buried in a timer.
 enum SidebarDragAutoscroll {
     /// How deep the hot strip at each edge is.
-    static let band: CGFloat = 56
-    /// Points per tick at the very edge (60 ticks a second ≈ 1500pt/s).
-    static let maxStep: CGFloat = 25
+    static let band: CGFloat = 40
+    /// Points per tick at the very edge (60 ticks a second ≈ 720pt/s).
+    static let maxStep: CGFloat = 12
 
     /// `fromTop` is the pointer's distance below the viewport's top edge;
-    /// negative is above it. Up is negative.
+    /// negative is above it. Up is negative. The ramp is squared: just inside
+    /// the strip barely moves, so a drag that brushes the edge on its way to a
+    /// row near it does not throw the list past that row.
     static func step(fromTop y: CGFloat, height: CGFloat) -> CGFloat {
-        if y < band { return -maxStep * min(1, (band - y) / band) }
+        func speed(_ depth: CGFloat) -> CGFloat {
+            let t = min(1, depth / band)
+            return maxStep * t * t
+        }
+        if y < band { return -speed(band - y) }
         let fromBottom = height - y
-        if fromBottom < band { return maxStep * min(1, (band - fromBottom) / band) }
+        if fromBottom < band { return speed(band - fromBottom) }
         return 0
     }
 }

@@ -297,6 +297,15 @@ final class SidebarDragAutoscrollTests: XCTestCase {
         XCTAssertEqual(nearBottom, -nearTop, accuracy: 0.001, "both edges feel the same")
     }
 
+    /// Brushing the strip on the way to a row near the edge must not throw
+    /// the list: the first quarter of the strip is under a sixteenth of full speed.
+    func test_just_inside_the_strip_barely_moves() {
+        let band = SidebarDragAutoscroll.band
+        let brush = SidebarDragAutoscroll.step(fromTop: height - band * 0.75, height: height)
+        XCTAssertGreaterThan(brush, 0)
+        XCTAssertLessThanOrEqual(brush, SidebarDragAutoscroll.maxStep / 16 + 0.001)
+    }
+
     /// Past the edge (over the toolbar or the footer) is the strongest ask.
     func test_overshooting_the_edge_is_full_speed_not_more() {
         XCTAssertEqual(SidebarDragAutoscroll.step(fromTop: -200, height: height),
