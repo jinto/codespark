@@ -90,3 +90,24 @@ func routeKeyEquivalent(
     if !modifiers.contains(.command) { return .letSystemHandle }
     return .delegateToSuper
 }
+
+/// What `scrollWheel` hands `ghostty_surface_mouse_scroll`: official Ghostty's
+/// `SurfaceView_AppKit.swift` as a pure function. The precision bit is what
+/// tells libghostty a delta is pixels and not wheel ticks — without it a
+/// trackpad swipe scrolled cell-height × multiplier per pixel.
+/// Mods layout: bit 0 precision, bits 1–3 momentum (`input/mouse.zig` ScrollMods).
+func terminalScroll(
+    dx: Double, dy: Double, precise: Bool, momentum: NSEvent.Phase
+) -> (x: Double, y: Double, mods: Int32) {
+    let momentumBits: Int32 = switch momentum {
+    case .began: 1
+    case .stationary: 2
+    case .changed: 3
+    case .ended: 4
+    case .cancelled: 5
+    case .mayBegin: 6
+    default: 0
+    }
+    let scale: Double = precise ? 2 : 1  // Ghostty's subjective 2x for precise deltas
+    return (dx * scale, dy * scale, (precise ? 1 : 0) | momentumBits << 1)
+}

@@ -238,3 +238,26 @@ final class ModifierKeyActionTests: XCTestCase {
         XCTAssertEqual(modifierKeyAction(keyCode: 9, flags: []), .ignore)
     }
 }
+
+/// A trackpad sends pixels, a wheel sends ticks — libghostty can only tell
+/// them apart by the precision bit. Sent as 0, every trackpad pixel was read
+/// as a wheel tick (`Surface.zig`: ticks × cell height × multiplier), and a
+/// light swipe threw the terminal dozens of lines.
+final class TerminalScrollTests: XCTestCase {
+    func test_a_trackpad_scroll_is_marked_precise() {
+        let scroll = terminalScroll(dx: 0, dy: 10, precise: true, momentum: [])
+        XCTAssertEqual(scroll.mods & 1, 1)
+        XCTAssertEqual(scroll.y, 20, "official Ghostty's 2x for precise deltas")
+    }
+
+    func test_a_wheel_tick_stays_a_tick() {
+        let scroll = terminalScroll(dx: 0, dy: 1, precise: false, momentum: [])
+        XCTAssertEqual(scroll.mods, 0)
+        XCTAssertEqual(scroll.y, 1)
+    }
+
+    func test_momentum_rides_in_bits_one_to_three() {
+        XCTAssertEqual(terminalScroll(dx: 0, dy: 1, precise: true, momentum: .changed).mods, 1 | (3 << 1))
+        XCTAssertEqual(terminalScroll(dx: 0, dy: 1, precise: true, momentum: .ended).mods, 1 | (4 << 1))
+    }
+}

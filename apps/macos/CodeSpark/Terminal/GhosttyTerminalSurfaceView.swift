@@ -572,8 +572,11 @@ class GhosttyTerminalSurfaceView: NSView, NSTextInputClient {
 
     override func scrollWheel(with event: NSEvent) {
         guard let surface else { return }
-        let scrollMods: ghostty_input_scroll_mods_t = 0
-        ghostty_surface_mouse_scroll(surface, event.scrollingDeltaX, event.scrollingDeltaY, scrollMods)
+        let scroll = terminalScroll(
+            dx: event.scrollingDeltaX, dy: event.scrollingDeltaY,
+            precise: event.hasPreciseScrollingDeltas, momentum: event.momentumPhase
+        )
+        ghostty_surface_mouse_scroll(surface, scroll.x, scroll.y, scroll.mods)
     }
 
     override func updateTrackingAreas() {
