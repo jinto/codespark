@@ -1,0 +1,17 @@
+diff --git a/apps/macos/CodeSpark/Terminal/GhosttyTerminalHost.swift b/apps/macos/CodeSpark/Terminal/GhosttyTerminalHost.swift
+index 797518f..28d3626 100644
+--- a/apps/macos/CodeSpark/Terminal/GhosttyTerminalHost.swift
++++ b/apps/macos/CodeSpark/Terminal/GhosttyTerminalHost.swift
+@@ -43,6 +43,12 @@ final class GhosttyTerminalHost: TerminalHostProtocol {
+ 
+     func attach(sessionID: String, command: String? = nil, initialInput: String? = nil) {
+         let beforePIDs = Set(TerminalStateDetector.childPIDs(of: getpid()))
++        // SPIKE: the holder owns the shell; this surface only relays to it.
++        var command = command, initialInput = initialInput
++        if command == nil, let spike = ProcessInfo.processInfo.environment["CODESPARK_HOLDER_CMD"] {
++            command = spike
++            initialInput = nil
++        }
+         let sv = GhosttyTerminalSurfaceView(
+             app: app,
+             workingDirectory: session.lastCwd,
