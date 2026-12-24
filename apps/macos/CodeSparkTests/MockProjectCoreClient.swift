@@ -90,6 +90,9 @@ final class MockProjectCoreClient: ProjectCoreClientProtocol {
         return detail
     }
 
+    /// On the main actor, like the tests that watch it: off it, a test spinning on
+    /// `closedSessionIDs` could look between that append and the detail update.
+    @MainActor
     func recordFinalSnapshotAndClose(
         sessionID: String,
         snapshot: TerminalSnapshotViewData,
