@@ -25,14 +25,18 @@ spec이 따로 떼어 확인한 것을 실제 앱에서 본다. 여기서 막히
   → verify: 빌드한 앱을 스토어 사본으로 두 번 띄운다. 두 번째가 끝나고 사본의 바이트가 그대로다.
 
 ## B. holder (`apps/macos/SessionHolder/`, C)
-- [ ] `state.c`: `libghostty-vt`에 먹이기, `paint`, continuation(먹이기 전에 켜야 하고, 한도를 넘어도 holder는 죽지 않는다). 제목은 formatter가 내보내지 않으므로 제어 문자를 지워 따로 보낸다.
+- [x] `state.c`: `libghostty-vt`에 먹이기, `paint`, continuation(먹이기 전에 켜야 하고, 한도를 넘어도 holder는 죽지 않는다). 제목은 formatter가 내보내지 않으므로 제어 문자를 지워 따로 보낸다.
   - 테스트: `vt.c`의 경우 전부와 실제 프로그램 출력을 고정 파일로 둔다. 상태가 같은지와 **답이 0인지를 각각 단언**하고, 제목과 받다 만 시퀀스를 더한다.
-- [ ] `holder.c`: `open`, `open --attach-only`, `hold`. `<id>.lock`, 화면 연결과 제어 연결, 입력 큐, 배압, 첫 붙기 뒤에 셸 시작, 화면이 없을 때의 질의에 답하기.
+- [x] `holder.c`: `open`, `open --attach-only`, `hold`. `<id>.lock`, 화면 연결과 제어 연결, 입력 큐, 배압, 첫 붙기 뒤에 셸 시작, 화면이 없을 때의 질의에 답하기.
   - 셸이 끝나면 **`exited`를 제어 연결에 먼저 쓰고 나서** 화면 연결을 닫는다.
   - `setdisclaim`은 `dlsym`으로 찾고 반환값을 본다. 상대의 uid를 확인한다. 소켓을 만들 때만 umask를 바꾸고 셸에는 원래 값을 준다(시제품은 077을 물려줘 사용자가 만드는 모든 파일의 권한이 바뀐다).
-- [ ] 시험용 클라이언트(붙기, 입력, pid)를 테스트 폴더에 둔다. 제품 바이너리에는 넣지 않는다.
-- [ ] `test.sh`: `clang -Wall -Wextra -Werror -fsanitize=address,undefined`. `.a`를 경로로 직접 링크한다(옆에 dylib이 있다). pre-commit에 넣고, release.yml에서는 "Build GhosttyKit" **뒤에** 둔다.
+- [x] 시험용 클라이언트(붙기, 입력, pid)를 테스트 폴더에 둔다. 제품 바이너리에는 넣지 않는다.
+- [x] `test.sh`: `clang -Wall -Wextra -Werror -fsanitize=address,undefined`. `.a`를 경로로 직접 링크한다(옆에 dylib이 있다). pre-commit에 넣고, release.yml에서는 "Build GhosttyKit" **뒤에** 둔다.
   → verify: spec §7의 holder 항목 전부가 새니타이저를 켠 채 초록. 같은 id를 동시에 20번 열어도 holder는 하나다. 20MB를 쏟아도 셸이 멈추지 않는다.
+  → 결과(2026-12-25): 상태 검사(21가지 + 스트림을 바이트마다 자른 경우 + 실제 출력 5개)와 프로세스 검사 17개가 약 6초에 돈다. 일부러 망가뜨린 14가지 중 동작이 달라지는 것은 전부 잡았다.
+  - 옮기지 않는 것: 프로그램이 `ESC 7`로 저장한 커서.
+  - 잠금은 `flock`이 아니라 `fcntl`이다. 쥐지 않고도 누가 쥐고 있는지 물을 수 있어, 확인이 막 뜨는 holder를 방해하지 않는다.
+  - `exited`를 들은 제어 연결이 없으면 화면 연결을 최대 5초 열어 둔다. 앱이 늦게 물어도 이유를 듣는다.
 
 ## C. 번들과 사본
 - [ ] `CodeSpark Sessions` 타깃을 `project.yml`과 pbxproj에 넣고 embed & sign 한다. terminfo와 shell integration을 그 안에 넣는다.

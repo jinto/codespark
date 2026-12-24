@@ -1,0 +1,281 @@
+[?1049h[24;1H[?1h=// Spike: one process per tab that owns the pty, so the shell outlives the app.[m
+//   holder run <sock> cmd...     start (daemonizes)[m
+//   holder attach <sock> [flags] relay this tty; flags: r=replay tail m=modes w[m =winch  (default mw)[m
+//   holder pid <sock>            print the shell pid[m
+// Wire: client hello = 'A' flags rows cols (u16 BE) | 'P'. Then client frames: [m 'i' len16 bytes | 'w' rows cols.[m
+// Holder -> client is the raw pty stream.[m
+#include <errno.h>[m
+#include <fcntl.h>[m
+#include <poll.h>[m
+#include <signal.h>[m
+#include <stdio.h>[m
+#include <stdlib.h>[m
+#include <string.h>[m
+#include <sys/ioctl.h>[m
+#include <sys/socket.h>[m
+#include <sys/stat.h>[m
+#include <sys/un.h>[m
+#include <sys/wait.h>[m
+#include <termios.h>[m
+#include <unistd.h>[m
+#include <util.h>[m
+[7m/private/tmp/claude-501/s/121547935080/scratchpad/holder/holder.c[27m[K...skipping...
+// Spike: one process per tab that owns the pty, so the shell outlives the app.[m
+//   holder run <sock> cmd...     start (daemonizes)[m
+//   holder attach <sock> [flags] relay this tty; flags: r=replay tail m=modes w=winch  (default mw)[m
+//   holder pid <sock>            print the shell pid[m
+// Wire: client hello = 'A' flags rows cols (u16 BE) | 'P'. Then client frames: 'i' len16 bytes | 'w' rows cols.[m
+// Holder -> client is the raw pty stream.[m
+#include <errno.h>[m
+#include <fcntl.h>[m
+#include <poll.h>[m
+#include <signal.h>[m
+#include <stdio.h>[m
+#include <stdlib.h>[m
+#include <string.h>[m
+#include <sys/ioctl.h>[m
+#include <sys/socket.h>[m
+#include <sys/stat.h>[m
+#include <sys/un.h>[m
+#include <sys/wait.h>[m
+#include <termios.h>[m
+#include <unistd.h>[m
+#include <util.h>[m
+[m
+enum { R = 1, M = 2, W = 4, A = 8 };   // A: holder picks - alt screen: modes+winch, else tail+modes[m
+static void die(const char *m) { perror(m); exit(1); }[m
+[m
+saddr(const char *p) {[m
+  struct sockaddr_un a = {.sun_family = AF_UNIX};[m
+  if (strlen(p) >= sizeof a.sun_path) { fprintf(stderr, "socket path too long\n"); exit(1); }[m
+  strcpy(a.sun_path, p);[m
+  return a;[m
+}[m
+static int writeAll(int fd, const void *b, size_t n) {[m
+  const char *p = b;[m
+  while (n) {[m
+    ssize_t k = write(fd, p, n);[m
+    if (k > 0) { p += k; n -= k; continue; }[m
+    if (k < 0 && errno == EINTR) continue;[m
+    if (k < 0 && errno == EAGAIN) { struct pollfd f = {fd, POLLOUT, 0}; if (poll(&f, 1, 2000) > 0) continue; }[m
+:[K...skipping...
+// Spike: one process per tab that owns the pty, so the shell outlives the app.[m
+//   holder run <sock> cmd...     start (daemonizes)[m
+//   holder attach <sock> [flags] relay this tty; flags: r=replay tail m=modes w=winch  (default mw)[m
+//   holder pid <sock>            print the shell pid[m
+// Wire: client hello = 'A' flags rows cols (u16 BE) | 'P'. Then client frames: 'i' len16 bytes | 'w' rows cols.[m
+// Holder -> client is the raw pty stream.[m
+#include <errno.h>[m
+#include <fcntl.h>[m
+#include <poll.h>[m
+#include <signal.h>[m
+#include <stdio.h>[m
+#include <stdlib.h>[m
+#include <string.h>[m
+#include <sys/ioctl.h>[m
+#include <sys/socket.h>[m
+#include <sys/stat.h>[m
+#include <sys/un.h>[m
+#include <sys/wait.h>[m
+#include <termios.h>[m
+#include <unistd.h>[m
+#include <util.h>[m
+[m
+enum { R = 1, M = 2, W = 4, A = 8 };   // A: holder picks - alt screen: modes+winch, else tail+modes[m
+static void die(const char *m) { perror(m); exit(1); }[m
+[m
+static struct sockaddr_un addr(const char *p) {[m
+  struct sockaddr_un a = {.sun_family = AF_UNIX};[m
+  if (strlen(p) >= sizeof a.sun_path) { fprintf(stderr, "socket path too long\n"); exit(1); }[m
+  strcpy(a.sun_path, p);[m
+  return a;[m
+}[m
+static int writeAll(int fd, const void *b, size_t n) {[m
+  const char *p = b;[m
+  while (n) {[m
+    ssize_t k = write(fd, p, n);[m
+    if (k > 0) { p += k; n -= k; continue; }[m
+    if (k < 0 && errno == EINTR) continue;[m
+    if (k < 0 && errno == EAGAIN) { struct pollfd f = {fd, POLLOUT, 0}; if (poll(&f, 1, 2000) > 0) continue; }[m
+    return -1;[m
+:[K[K  }[m
+  return 0;[m
+}[m
+static int readAll(int fd, void *b, size_t n) {[m
+  char *p = b;[m
+  while (n) { ssize_t k = read(fd, p, n); if (k > 0) { p += k; n -= k; } else if (k < 0 && errno == EINTR) continue; els[m e return -1; }[m
+  return 0;[m
+}[m
+[m
+// --- tail ring[m
+static char *tail; static size_t cap = 1 << 20, total;[m
+static void keep(const char *b, size_t n) { for (size_t i = 0; i < n; i++) tail[total++ % cap] = b[i]; }[m
+[m
+// --- sticky mode tracker: the one-time setup a program never re-sends[m
+static signed char mode[10000];            // DEC private: 1 set, -1 reset, 0 untouched[m
+static int kitty[2][32], depth[2], keypad, otherKeys = -1, cursorStyle = -1;[m
+static int st; static char seq[64]; static int sl;[m
+static int alt(void) { return mode[1049] == 1 || mode[1047] == 1 || mode[47] == 1; }[m
+static void csi(char f) {[m
+  seq[sl] = 0;[m
+  char p = seq[0]; int a = alt();[m
+  if (p == '?' && (f == 'h' || f == 'l') && !strchr(seq, '$'))[m
+    for (char *s = strtok(seq + 1, ";"); s; s = strtok(NULL, ";")) { int m = atoi(s); if (m > 0 && m < 10000) mode[m] = [m f == 'h' ? 1 : -1; }[m
+  else if (p == '>' && f == 'u') { if (depth[a] < 31) kitty[a][++depth[a]] = atoi(seq + 1); }[m
+  else if (p == '<' && f == 'u') { int n = atoi(seq + 1); depth[a] -= n ? n : 1; if (depth[a] < 0) depth[a] = 0; }[m
+  else if (p == '=' && f == 'u') {[m
+    int v = atoi(seq + 1), how = 1; char *s = strchr(seq, ';'); if (s) how = atoi(s + 1);[m
+    int *k = &kitty[a][depth[a]]; *k = how == 2 ? *k | v : how == 3 ? *k & ~v : v;[m
+  }[m
+  else if (p == '>' && f == 'm') { int r, v = 0; if (sscanf(seq + 1, "%d;%d", &r, &v) >= 1 && r == 4) otherKeys = v; els[m e if (sl == 1) otherKeys = 0; }[m
+  else if (f == 'q' && sl && seq[sl - 1] == ' ') cursorStyle = atoi(seq);[m
+}[m
+static void track(const char *b, size_t n) {[m
+  for (size_t i = 0; i < n; i++) {[m
+    unsigned char c = b[i];[m
+    switch (st) {[m
+:[K[K    case 0: if (c == 27) st = 1; break;[m
+    case 1:[m
+      st = 0;[m
+      if (c == '[') { st = 2; sl = 0; }[m
+      else if (c == ']' || c == 'P' || c == '_' || c == '^') st = 3;[m
+      else if (c == '=' || c == '>') keypad = c == '=';[m
+      else if (c == 'c') { memset(mode, 0, sizeof mode); memset(kitty, 0, sizeof kitty); depth[0] = depth[1] = keypad = [m 0; otherKeys = cursorStyle = -1; }[m
+      break;[m
+    case 2:[m
+      if (c >= 0x40 && c <= 0x7e) { csi(c); st = 0; }[m
+      else if (c == 27) st = 1;[m
+      else if (sl < 63) seq[sl++] = c;[m
+      break;[m
+    case 3: if (c == 7) st = 0; else if (c == 27) st = 4; break;   // string body: never parsed as modes[m
+    case 4: st = c == '\\' ? 0 : 3; break;[m
+    }[m
+  }[m
+}[m
+static void sendModes(int fd) {[m
+  static char o[65536]; int n = 0;[m
+#define P(...) n += snprintf(o + n, sizeof o - n, __VA_ARGS__)[m
+  int a = alt();[m
+  P("\e[<99u");                                             // a replayed tail may have pushed already[m
+  for (int i = 0; i <= depth[0]; i++) if (kitty[0][i]) P(i ? "\e[>%du" : "\e[=%du", kitty[0][i]);[m
+  static const int alts[] = {47, 1047, 1049};[m
+  for (int i = 0; i < 3; i++) if (mode[alts[i]] == 1) P("\e[?%dh", alts[i]);[m
+  if (a) for (int i = 0; i <= depth[1]; i++) if (kitty[1][i]) P(i ? "\e[>%du" : "\e[=%du", kitty[1][i]);[m
+  for (int m = 1; m < 10000 && n < 60000; m++)[m
+    if (mode[m] && m != 47 && m != 1047 && m != 1049 && m != 1048 && m != 2026) P("\e[?%d%c", m, mode[m] > 0 ? 'h' : 'l'[m );[m
+  if (keypad) P("\e=");[m
+  if (otherKeys > 0) P("\e[>4;%dm", otherKeys);[m
+  if (cursorStyle >= 0) P("\e[%d q", cursorStyle);[m
+  writeAll(fd, o, n);[m
+}[m
+[m
+static int isQuery(const char *q, int n) {     // q = whole escape sequence[m
+  char f = q[n - 1];[m
+:[K[K[HM    switch (st) {[m
+[HM    unsigned char c = b[i];[m
+[HM  for (size_t i = 0; i < n; i++) {[m
+[HMstatic void track(const char *b, size_t n) {[m
+[HM}[m
+[HM  else if (f == 'q' && sl && seq[sl - 1] == ' ') cursorStyle = atoi(seq);[m
+[HMe if (sl == 1) otherKeys = 0; }[m
+[HM  else if (p == '>' && f == 'm') { int r, v = 0; if (sscanf(seq + 1, "%d;%d", &r, &v) >= 1 && r == 4) otherKeys = v; els[m[HM  }[m
+[HM    int *k = &kitty[a][depth[a]]; *k = how == 2 ? *k | v : how == 3 ? *k & ~v : v;[m
+[HM    int v = atoi(seq + 1), how = 1; char *s = strchr(seq, ';'); if (s) how = atoi(s + 1);[m
+[HM  else if (p == '=' && f == 'u') {[m
+[HM  else if (p == '<' && f == 'u') { int n = atoi(seq + 1); depth[a] -= n ? n : 1; if (depth[a] < 0) depth[a] = 0; }[m
+[HM  else if (p == '>' && f == 'u') { if (depth[a] < 31) kitty[a][++depth[a]] = atoi(seq + 1); }[m
+[HMf == 'h' ? 1 : -1; }[m
+[HM    for (char *s = strtok(seq + 1, ";"); s; s = strtok(NULL, ";")) { int m = atoi(s); if (m > 0 && m < 10000) mode[m] = [m[HM  if (p == '?' && (f == 'h' || f == 'l') && !strchr(seq, '$'))[m
+[HM  char p = seq[0]; int a = alt();[m
+[HM  seq[sl] = 0;[m
+[HMstatic void csi(char f) {[m
+[HMstatic int alt(void) { return mode[1049] == 1 || mode[1047] == 1 || mode[47] == 1; }[m
+[HMstatic int st; static char seq[64]; static int sl;[m
+[HMstatic int kitty[2][32], depth[2], keypad, otherKeys = -1, cursorStyle = -1;[m
+[HMstatic signed char mode[10000];            // DEC private: 1 set, -1 reset, 0 untouched[m
+[HM// --- sticky mode tracker: the one-time setup a program never re-sends[m
+[HM[m
+[HMstatic void keep(const char *b, size_t n) { for (size_t i = 0; i < n; i++) tail[total++ % cap] = b[i]; }[m
+[HMstatic char *tail; static size_t cap = 1 << 20, total;[m
+[HM// --- tail ring[m
+[HM[m
+[HM}[m
+[HM  return 0;[m
+[HMe return -1; }[m
+[HM  while (n) { ssize_t k = read(fd, p, n); if (k > 0) { p += k; n -= k; } else if (k < 0 && errno == EINTR) continue; els[m[HM  char *p = b;[m
+[HMstatic int readAll(int fd, void *b, size_t n) {[m
+[HM}[m
+[HM  return 0;[m
+[HM  }[m
+[40;1H[K:[K[H[2J[H  }[m
+  return 0;[m
+}[m
+static int readAll(int fd, void *b, size_t n) {[m
+  char *p = b;[m
+  while (n) { ssize_t k = read(fd, p, n); if (k > 0) { p += k; n -= k; } else if (k < 0 && errno == EINTR) continue; els[m e return -1; }[m
+  return 0;[m
+}[m
+[m
+// --- tail ring[m
+static char *tail; static size_t cap = 1 << 20, total;[m
+static void keep(const char *b, size_t n) { for (size_t i = 0; i < n; i++) tail[total++ % cap] = b[i]; }[m
+[m
+// --- sticky mode tracker: the one-time setup a program never re-sends[m
+static signed char mode[10000];            // DEC private: 1 set, -1 reset, 0 untouched[m
+static int kitty[2][32], depth[2], keypad, otherKeys = -1, cursorStyle = -1;[m
+static int st; static char seq[64]; static int sl;[m
+static int alt(void) { return mode[1049] == 1 || mode[1047] == 1 || mode[47] == 1; }[m
+static void csi(char f) {[m
+  seq[sl] = 0;[m
+  char p = seq[0]; int a = alt();[m
+  if (p == '?' && (f == 'h' || f == 'l') && !strchr(seq, '$'))[m
+ tok(seq + 1, ";"); s; s = strtok(NULL, ";")) { int m = atoi(s); if (m > 0 && m < 10000) mode[m] = [m f == 'h' ? 1 : -1; }[m
+  else if (p == '>' && f == 'u') { if (depth[a] < 31) kitty[a][++depth[a]] = atoi(seq + 1); }[m
+  else if (p == '<' && f == 'u') { int n = atoi(seq + 1); depth[a] -= n ? n : 1; if (depth[a] < 0) depth[a] = 0; }[m
+  else if (p == '=' && f == 'u') {[m
+    int v = atoi(seq + 1), how = 1; char *s = strchr(seq, ';'); if (s) how = atoi(s + 1);[m
+    int *k = &kitty[a][depth[a]]; *k = how == 2 ? *k | v : how == 3 ? *k & ~v : v;[m
+  }[m
+  else if (p == '>' && f == 'm') { int r, v = 0; if (sscanf(seq + 1, "%d;%d", &r, &v) >= 1 && r == 4) otherKeys = v; els[m e if (sl == 1) otherKeys = 0; }[m
+  else if (f == 'q' && sl && seq[sl - 1] == ' ') cursorStyle = atoi(seq);[m
+}[m
+static void track(const char *b, size_t n) {[m
+  for (size_t i = 0; i < n; i++) {[m
+    unsigned char c = b[i];[m
+:[K[H[2J[H  }[m
+  return 0;[m
+}[m
+static int readAll(int fd, void *b, size_t n) {[m
+  char *p = b;[m
+  while (n) { ssize_t k = read(fd, p, n); if (k > 0) { p += k; n -= k; } else if (k < 0 && errno == EINTR) continue; els[m e return -1; }[m
+  return 0;[m
+}[m
+[m
+// --- tail ring[m
+static char *tail; static size_t cap = 1 << 20, total;[m
+static void keep(const char *b, size_t n) { for (size_t i = 0; i < n; i++) tail[total++ % cap] = b[i]; }[m
+[m
+// --- sticky mode tracker: the one-time setup a program never re-sends[m
+static signed char mode[10000];            // DEC private: 1 set, -1 reset, 0 untouched[m
+static int kitty[2][32], depth[2], keypad, otherKeys = -1, cursorStyle = -1;[m
+static int st; static char seq[64]; static int sl;[m
+static int alt(void) { return mode[1049] == 1 || mode[1047] == 1 || mode[47] == 1; }[m
+static void csi(char f) {[m
+  seq[sl] = 0;[m
+  char p = seq[0]; int a = alt();[m
+  if (p == '?' && (f == 'h' || f == 'l') && !strchr(seq, '$'))[m
+    for (char *s = strtok(seq + 1, ";"); s; s = strtok(NULL, ";")) { int m = atoi(s); if (m > 0 && m < 10000) mode[m] = [m f == 'h' ? 1 : -1; }[m
+  else if (p == '>' && f == 'u') { if (depth[a] < 31) kitty[a][++depth[a]] = atoi(seq + 1); }[m
+  else if (p == '<' && f == 'u') { int n = atoi(seq + 1); depth[a] -= n ? n : 1; if (depth[a] < 0) depth[a] = 0; }[m
+  else if (p == '=' && f == 'u') {[m
+    int v = atoi(seq + 1), how = 1; char *s = strchr(seq, ';'); if (s) how = atoi(s + 1);[m
+    int *k = &kitty[a][depth[a]]; *k = how == 2 ? *k | v : how == 3 ? *k & ~v : v;[m
+  }[m
+  else if (p == '>' && f == 'm') { int r, v = 0; if (sscanf(seq + 1, "%d;%d", &r, &v) >= 1 && r == 4) otherKeys = v; els[m e if (sl == 1) otherKeys = 0; }[m
+  else if (f == 'q' && sl && seq[sl - 1] == ' ') cursorStyle = atoi(seq);[m
+}[m
+static void track(const char *b, size_t n) {[m
+  for (size_t i = 0; i < n; i++) {[m
+    unsigned char c = b[i];[m
+    switch (st) {[m
+:[K

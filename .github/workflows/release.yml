@@ -56,6 +56,10 @@ jobs:
           cd vendor/ghostty
           zig build -Doptimize=ReleaseFast -Demit-xcframework=true -Dxcframework-target=native -Demit-macos-app=false
 
+      - name: Test the session holder
+        # After GhosttyKit: it links the libghostty-vt.a that build leaves behind.
+        run: apps/macos/SessionHolder/test.sh
+
       - name: Setup signing keychain
         env:
           CERT_BASE64: ${{ secrets.DEVELOPER_ID_CERT_BASE64 }}
