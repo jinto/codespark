@@ -23,7 +23,10 @@ static int failures; static const char *name; static const char *holder; static 
 #define CHECK(ok, ...) do { if (!(ok)) { failures++; printf("FAIL %s (line %d): ", name, __LINE__); printf(__VA_ARGS__); putchar('\n'); } } while (0)
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec / 1e9; }
 static void nap(double s) { usleep((useconds_t)(s * 1e6)); }
-#define WITHIN(seconds, condition) ({ double end_ = now() + (seconds); bool ok_; while (!(ok_ = (condition)) && now() < end_) usleep(5000); ok_; })
+// Limits are for a quick machine. A CI runner with 18 of these starting at once took
+// over 5 seconds to run the first shell; waiting longer costs nothing when it works.
+enum { PATIENCE = 6 };
+#define WITHIN(seconds, condition) ({ double end_ = now() + (seconds) * PATIENCE; bool ok_; while (!(ok_ = (condition)) && now() < end_) usleep(5000); ok_; })
 
 typedef struct { pid_t pid; int fd; char out[1 << 16]; size_t n; } Relay;
 static Relay *start(const char *exe, const char *id, bool attach_only, const char *script) {
@@ -57,7 +60,7 @@ static int dial(const char *id, uint8_t version, char kind, uint8_t *status) {
 }
 static int control(const char *id) { uint8_t s; int fd = dial(id, 1, 'C', &s); CHECK(s == 1, "control refused: %d", s); return fd; }
 static bool line(int fd, const char *format, int *value, double seconds) {
-  char b[64]; size_t n = 0; double end = now() + seconds;
+  char b[64]; size_t n = 0; double end = now() + seconds * PATIENCE;
   while (now() < end) { struct pollfd p = {.fd = fd, .events = POLLIN}; if (poll(&p, 1, 50) <= 0) continue; if (read(fd, b + n, 1) != 1) return false; if (b[n++] == '\n') { b[n] = 0; return sscanf(b, format, value) == 1; } if (n == 63) return false; }
   return false;
 }
@@ -137,7 +140,7 @@ static void test_responsible(void) {
   CHECK(responsible(shell) == parent, "responsible %d, holder %d", responsible(shell), parent); drop(r); nap(.2); CHECK(responsible(shell) == parent, "changed after the app went: %d", responsible(shell)); end("tcc");
 }
 static void test_answers_while_alone(void) {
-  Relay *r = OPEN("ask", "stty raw -echo; echo READY; sleep 1; printf '\\033[c'; dd bs=1 count=4 2>/dev/null | od -An -tx1; sleep 30"); CHECK(WITHIN(5, shows(r, "READY")), "not ready"); drop(r); nap(1.5);
+  Relay *r = OPEN("ask", "stty raw -echo; echo READY; sleep 1; printf '\\033[c'; dd bs=1 count=4 2>/dev/null | od -An -tx1; sleep 30"); CHECK(WITHIN(5, shows(r, "READY")), "not ready"); drop(r); nap(3);
   r = start(holder, "ask", true, NULL); CHECK(WITHIN(3, shows(r, "1b  5b  3f")), "nobody answered: %s", r->out); end("ask"); drop(r);
 }
 static void test_ends_a_shell_that_ignores_hangup(void) {
@@ -148,7 +151,7 @@ static void test_questions_without_end(void) {
   struct proc_bsdinfo info = {0}; proc_pidinfo(shell_of("nosy"), PROC_PIDTBSDINFO, 0, &info, sizeof info); drop(r); struct rusage_info_v4 a, b; nap(1); proc_pid_rusage((int)info.pbi_ppid, RUSAGE_INFO_V4, (void *)&a); nap(2.5); proc_pid_rusage((int)info.pbi_ppid, RUSAGE_INFO_V4, (void *)&b);
   double grew = ((double)b.ri_phys_footprint - (double)a.ri_phys_footprint) / 1048576; CHECK(grew < 8, "%.0f MB more in 2.5s", grew); end("nosy");
 }
-static void test_unwanted(void) { // built with START_SECONDS=2
+static void test_unwanted(void) { // built with START_SECONDS=8
   pid_t p = fork(); if (p < 0) _exit(1); if (!p) { execl(holder, holder, "hold", dir, "alone", (char *)NULL); _exit(126); } CHECK(WITHIN(5, exists("alone")), "did not start"); int s; CHECK(WITHIN(5, waitpid(p, &s, WNOHANG) == p), "waits forever"); CHECK(!exists("alone"), "socket left");
 }
 static void test_bad_arguments(void) {

@@ -8,7 +8,7 @@ LIB="$GHOSTTY/zig-out/lib/libghostty-vt.a"   # by path: a dylib sits next to it
 OUT=$(mktemp -d); trap 'rm -rf "$OUT"' EXIT
 CC="xcrun clang -std=c17 -Wall -Wextra -Werror -g -O1 -fsanitize=address,undefined -fno-sanitize-recover=all -mmacosx-version-min=14.0 -I$GHOSTTY/include"
 $CC -o "$OUT/test_state" state.c test_state.c "$LIB" &
-$CC -DSTART_SECONDS=2 -o "$OUT/holder" state.c holder.c "$LIB" &
+$CC -DSTART_SECONDS=8 -o "$OUT/holder" state.c holder.c "$LIB" &
 xcrun clang -std=gnu17 -O1 -Wall -o "$OUT/test_holder" test_holder.c &
 for job in $(jobs -p); do wait "$job"; done
 "$OUT/test_state" fixtures/*.vt

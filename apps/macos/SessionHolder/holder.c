@@ -426,7 +426,7 @@ static void use_own_resources(void) {
 /// Left alone that is the app, and when the app dies it becomes the shell itself.
 /// The holder disclaims the app and is responsible from start to end, which only
 /// works if the very process that disclaimed is the one that stays: no forking after.
-static void start_holder(const char *directory, const char *id, char **command) {
+static pid_t start_holder(const char *directory, const char *id, char **command) {
   int (*disclaim)(posix_spawnattr_t *, int) = (int (*)(posix_spawnattr_t *, int))dlsym(RTLD_DEFAULT, "responsibility_spawnattrs_setdisclaim");
   posix_spawnattr_t attributes;
   posix_spawn_file_actions_t files;
@@ -453,6 +453,7 @@ static void start_holder(const char *directory, const char *id, char **command) 
   errno = posix_spawn(&pid, own_path(), &files, &attributes, arguments, environ);
   if (errno) fail("holder");
   free(arguments);
+  return pid;
 }
 
 static int relay(const char *directory, const char *id, bool attach_only, char **command) {
@@ -460,6 +461,7 @@ static int relay(const char *directory, const char *id, bool attach_only, char *
   int fd = -1;
   uint8_t status = 0;
   double deadline = now() + 15, next_start = 0;   // macOS may inspect a new executable first
+  pid_t started = 0;
   if (!attach_only) use_own_resources();
   while (true) {
     if ((fd = connect_socket()) >= 0) {
@@ -470,7 +472,9 @@ static int relay(const char *directory, const char *id, bool attach_only, char *
     }
     if (!holder_is_alive()) {
       if (attach_only) return 3;
-      if (now() >= next_start) { start_holder(directory, id, command); next_start = now() + 1; }
+      // Not while ours is still on its way up: a spare that arrives after a short
+      // shell has ended finds the lock free and sits there as an empty session.
+      if (now() >= next_start && (!started || waitpid(started, NULL, WNOHANG))) { started = start_holder(directory, id, command); next_start = now() + 1; }
     }
     if (now() > deadline) { fprintf(stderr, "the session holder does not answer\n"); return 1; }
     usleep(10000);
