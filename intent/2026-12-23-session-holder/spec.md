@@ -1,7 +1,7 @@
 # Spec: session holder
 
 - Intent: intent.md (approved 2026-12-25)
-- Status: rev 3 (fable·codex 리뷰 반영) — 승인 대기
+- Status: approved (2026-12-25, rev 3)
 
 ## 1. 추가 실측 (2026-12-25)
 intent 이후 확인한 것만 적는다. 코드는 `prototype/`.
@@ -65,7 +65,7 @@ intent 이후 확인한 것만 적는다. 코드는 `prototype/`.
 - 옛 사본은 지우지 않는다. 몇 MB이고, 잘못 지우면 도는 셸이 망가진다. 쌓여서 문제가 되면 그때 넣는다.
 - 소켓은 `~/.local/state/codespark/<스토어 경로의 짧은 해시>/<session id>`, 디렉터리 0700. Application Support 아래는 unix 소켓 경로 한도(104바이트)를 넘기 쉽다. `$TMPDIR`은 시스템이 청소한다. 그래도 한도를 넘으면 그 탭은 지금 방식으로 연다.
 - **스토어 하나에 앱 하나.** 앱은 스토어를 열기 **전에** 스토어 옆의 잠금을 `flock`으로 쥔다. 못 쥐면 "이미 실행 중"이라고 말하고 먼저 뜬 앱을 앞으로 가져온 뒤 끝난다. holder만 막는 것으로는 부족하다. 두 번째 앱이 시작하며 첫 번째 앱의 `live` 행을 전부 `interrupted`로 바꾸고 소비하면, 셸은 살아 있는데 행이 없어진다. 해시는 심링크를 푼 스토어 경로로 만든다.
-- 앱은 실행마다 한 번, 사본의 서명이 우리 팀 것이고 온전한지 확인한다. 아니면 새로 복사한다.
+- 앱은 실행마다 한 번, 사본의 서명이 온전하고 cdhash가 번들 안의 것과 같은지 확인한다. 아니면 새로 복사한다.
 
 ## 4. 권한
 - `open`이 `posix_spawn`에 `POSIX_SPAWN_SETSID`와 `responsibility_spawnattrs_setdisclaim`을 주어 holder를 띄운다. **그 뒤 holder는 fork로 자신을 바꾸지 않는다.** disclaim한 pid가 사라지면 권한 주체가 셸로 떨어진다.
@@ -83,7 +83,7 @@ intent 이후 확인한 것만 적는다. 코드는 `prototype/`.
 - 그러면 기존 `attachLiveSessions()`가 `command: nil`로 붙이고, 위의 탭 열기 규칙이 살아 있는 holder에 연결한다. 세션 id가 그대로라 탭 순서와 이름도 유지된다.
 - 나머지 행은 지금처럼 `interrupted`가 되어 화면 재생으로 복원된다.
 - `liveSessions.isEmpty` 조건 셋을 함께 푼다: `restoreInterruptedTabs`, `selectProject`의 제안, `MainContentView`의 Restore 버튼. 한 프로젝트에 산 탭과 죽은 탭이 섞일 수 있고, 지금 조건이면 죽은 쪽이 복원되지 않는다.
-- 다시 붙이는 데 실패한 `live` 행은 그 자리에서 `interrupted`로 돌려 화면 재생으로 복원한다.
+- 다시 붙이는 데 실패한 `live` 행은 `interrupted`를 거치지 않고 바로 화면 재생으로 복원한다(plan E).
 
 **셸 pid**: `shellPID`는 소켓으로 물은 값을 쓴다. 앱의 자식 목록으로는 중계만 보인다.
 
