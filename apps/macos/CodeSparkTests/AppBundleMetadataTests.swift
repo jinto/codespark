@@ -21,6 +21,13 @@ final class AppBundleMetadataTests: XCTestCase {
         XCTAssertFalse(build?.isEmpty ?? true)
     }
 
+    /// Releases were built with the macOS 15 SDK until the runner moved to Xcode 26.
+    /// Linking the 26 SDK opts the whole app into the new system design; adopting
+    /// that should be a decision, not a side effect of which CI machine was free.
+    func test_the_bundle_keeps_the_design_it_was_drawn_for() {
+        XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "UIDesignRequiresCompatibility") as? Bool, true)
+    }
+
     func test_bundle_exposes_copyright() {
         let copyright = info["NSHumanReadableCopyright"] as? String
         XCTAssertNotNil(copyright, "About panel shows no copyright without NSHumanReadableCopyright")

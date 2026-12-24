@@ -9,9 +9,17 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    # macos-15 never got a runner for v1.6.3: three attempts over two days.
+    runs-on: macos-26
+    env:
+      # The Xcode this is developed and tested with, not whatever the image defaults to.
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
+
+      # Xcode 26 ships without the shader compiler GhosttyKit's build needs.
+      - name: Install Metal toolchain
+        run: xcrun metal --version || xcodebuild -downloadComponent MetalToolchain
 
       - name: Install Zig
         # Still node20 as of v2.2.1 (the latest) — GitHub runs it on node24 with a

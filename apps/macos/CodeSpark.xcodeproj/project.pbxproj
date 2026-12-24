@@ -775,6 +775,7 @@
 				HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/../../libs/workspace-core/include",
 				);
+				INFOPLIST_FILE = "CodeSpark-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = CodeSpark;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 JAE KWON PARK. All rights reserved.";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -818,6 +819,7 @@
 				HEADER_SEARCH_PATHS = (
 					"$(SRCROOT)/../../libs/workspace-core/include",
 				);
+				INFOPLIST_FILE = "CodeSpark-Info.plist";
 				INFOPLIST_KEY_CFBundleDisplayName = CodeSpark;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "Copyright © 2026 JAE KWON PARK. All rights reserved.";
 				LD_RUNPATH_SEARCH_PATHS = (

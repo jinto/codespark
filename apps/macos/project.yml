@@ -109,6 +109,7 @@ targets:
         MARKETING_VERSION: 1.4.0
         CURRENT_PROJECT_VERSION: 1
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: CodeSpark-Info.plist
         INFOPLIST_KEY_CFBundleDisplayName: CodeSpark
         INFOPLIST_KEY_NSHumanReadableCopyright: Copyright © 2026 JAE KWON PARK. All rights reserved.
         HEADER_SEARCH_PATHS:
