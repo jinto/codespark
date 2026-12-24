@@ -73,7 +73,7 @@ spec이 따로 떼어 확인한 것을 실제 앱에서 본다. 여기서 막히
 
 ## G. 검증과 문서
 - [x] E2E를 pre-push에 넣는다.
-- [ ] XCUITest도 임시 스토어를 쓰게 한다. 안 그러면 개발자의 진짜 holder에 붙고 닫는다.
-- [ ] 수동(잠금 해제 필요): 다시 붙은 claude에서 한글 입력기, Shift+Enter, 여러 줄 붙여넣기, 마우스 누름과 휠. 권한 창의 이름.
-- [ ] 설정을 끈 채 유닛과 XCUITest 전체. 켠 채 `footprint`로 탭당 메모리.
-- [ ] CLAUDE.md에 잰 것과 함정을 적는다. codex·fable 구현 리뷰, 마지막에 ponytail-review.
+- [x] XCUITest도 임시 스토어를 쓰게 한다. 안 그러면 개발자의 진짜 holder에 붙고 닫는다.
+- [ ] 수동(마우스 누름·휠·끌기와 키는 XCUITest로 재시작 전후가 같음을 확인. 남은 것: 한글 입력기, 권한 창)(잠금 해제 필요): 다시 붙은 claude에서 한글 입력기, Shift+Enter, 여러 줄 붙여넣기, 마우스 누름과 휠. 권한 창의 이름.
+- [x] 설정을 끈 채 유닛과 XCUITest 전체. 켠 채 `footprint`로 탭당 메모리.
+- [x] CLAUDE.md에 잰 것과 함정을 적는다. codex·fable 구현 리뷰, 마지막에 ponytail-review.

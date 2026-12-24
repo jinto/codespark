@@ -364,6 +364,26 @@ libghostty는 `resources_dir`이 있으면 **무조건** `TERM=xterm-ghostty`를
   - **알려진 대가**: 주입 명령이 셸 히스토리에 남는다. 복원된 탭에서 Up을 누르면 `cat /var/folders/…`가 뜬다.
   - **SSH 탭은 다른 길**: `initial_input`은 pty로 들어가므로 원격 셸이 그걸 읽는다 — 로컬 임시 파일 경로를 원격에 타이핑하는 꼴이라 `No such file or directory`만 남는다. 그래서 SSH는 payload를 `RestoredScreenReplay.inlineCommand`(= `printf '%b' '…'`)로 만들어 **ssh 원격 명령 안에** 실어 보낸다. pty에 아무것도 타이핑하지 않으니 에코도 히스토리 오염도 없다.
 
+## Session Holder (앱을 꺼도 셸은 산다)
+
+설정 "Keep shells running when CodeSpark quits"(`keepsShellsRunning`, 기본 꺼짐)를 켜면 새 로컬 탭의 셸을 앱 밖의 프로세스가 쥔다: `앱(libghostty) ↔ 중계(open) ↔ unix socket ↔ holder(hold) ↔ pty ↔ 셸`. 탭 하나에 holder 하나. 설계와 실측은 `intent/2026-12-23-session-holder/`.
+
+- **표면은 중계만 실행한다.** libghostty 임베디드에는 외부 pty를 넘기는 길이 없다(`exec` 백엔드뿐). 그래서 앱이 보는 자식은 셸이 아니라 중계이고, Level 1 판정은 holder가 알려 준 pid로 한다(`AppModel.shellPID(of:)`).
+- **화면 상태는 `libghostty-vt`가 기억한다 — 해석기를 직접 만들지 말 것.** 손으로 짠 모드 추적과 재생 필터는 리뷰 두 번에 구멍이 여섯 개 나왔다. 전부 "Ghostty와 다르게 읽는다"였고, 결과는 틀린 화면이나 **프로그램에 타이핑되는 질의 답**이다.
+  - formatter의 함정: 활성 화면만 내보낸다(숨은 셸 화면은 스냅샷 복사본에서 alt를 빠져나와 읽는다), `unwrap`을 끄면 접힌 줄이 진짜 줄바꿈이 된다, 모드 비트만으로는 실제 마우스 모드를 모른다(`1002h 1000l`), 2027(이모지 폭)은 앱의 기본값과 맞춰야 커서가 안 어긋난다.
+- **셸은 첫 화면이 붙은 뒤에 시작한다.** 먼저 시작하면 fish가 켜지며 한 질의에 답이 없어 10초 멈춘다. 붙은 화면이 없는 동안의 질의에는 holder의 터미널이 답한다.
+- **holder는 스스로 권한 주체가 된다**(`responsibility_spawnattrs_setdisclaim`). 안 하면 앱이 죽는 순간 macOS가 셸의 TCC 주체를 CodeSpark에서 `zsh`로 바꾸고, 앱을 다시 켜도 안 돌아온다(실측). **disclaim한 그 프로세스가 끝까지 남아야 한다** — 뒤에 fork하면 주체가 셸로 떨어진다. 대가는 권한을 "CodeSpark Sessions" 이름으로 한 번 더 묻는 것이다.
+- **holder는 앱 번들이 아니라 사본에서 돈다**(`SessionHelper`, Application Support의 cdhash 폴더). 업데이트가 번들을 갈아 끼워도 도는 셸의 `TERMINFO`가 남는다. 망가진 사본은 고치지 않고 옆에 새로 만든다 — 도는 서명된 실행 파일을 덮으면 커널이 죽인다.
+- **살아 있는지는 소켓 파일이 아니라 `<id>.lock`의 `fcntl` 잠금이다.** `F_GETLK`는 쥐지 않고 묻는다.
+- **시작할 때 도는 세션의 행은 `live`로 둔다**(`reconcileInterruptedSessions(running:)`). 그러면 기존 `attachLiveSessions()`가 다시 붙인다. 같은 id, 같은 행이다. holder까지 사라졌으면 같은 행에 새 셸을 열고 화면을 재생한다.
+  - **도는 셸에 붙을 때는 `initial_input`을 쓰지 않는다.** `cat <파일>`이 그 프로그램에 타이핑된다.
+  - **도는 셸을 보여 줄 수 없으면 같은 id로 보통 셸을 열지 않는다.** 그 탭을 닫는 순간 안 보이는 진짜 셸이 끝난다.
+- **중계가 끝난 이유는 holder에게 듣는다.** macOS에서 Ghostty의 종료 코드는 못 믿는다. `SHOW_CHILD_EXITED`에 `true`를 돌려주는 것은 holder 탭뿐이다 — ssh 탭까지 삼키면 "Could not resolve hostname"이 사라진다. `child_exited`가 켜진 표면은 다음 키에 닫히므로 다시 붙을 땐 새 표면이고, 뷰는 `.id(ObjectIdentifier(surfaceView))`로 갈린다.
+- **탭 닫기 = 셸 끝, 앱 종료 = 셸 유지.** 메모리를 돌려받는 길은 Quit and End All Sessions다. holder 자체는 쉬는 탭 하나에 약 1MB, 스크롤백이 가득 차면 약 12MB이다.
+- **스토어 하나에 앱 하나**(`StoreLock`). 두 번째 앱은 첫 번째의 `live` 행을 중단으로 바꾸고 자기 것으로 복원한다. 잠금은 SQLite를 열기 전에 쥐고, 스토어는 `App.init`에서 연다 — `StateObject` 클로저 안에서 `exit`하면 AttributeGraph가 abort한다.
+- **테스트 세 겹**: `SessionHolder/test.sh`(진짜 pty, 새니타이저), `HeldTabTests`(가짜 holder), `scripts/session-holder-e2e.py`(진짜 앱, pre-push). E2E는 bundle id를 바꾼 앱 사본으로 돈다 — `CFFIXED_USER_HOME`으로는 defaults가 격리되지 않고, 한 번 개발판의 선택을 덮어썼다. 돌고 있는 앱의 스토어를 직접 읽지 말 것: 읽기 잠금이 앱의 쓰기를 실패시킨다.
+- **알려진 한계**: 재부팅·로그아웃이면 셸이 죽는다고 본다. ssh·명령 탭은 해당 없음. `ESC 7`로 저장한 커서와 kitty 스택의 아래 단계는 옮기지 않는다. 같은 사용자로 도는 다른 프로그램은 소켓으로 입력할 수 있다(tmux와 같은 모델로 안다).
+
 ## Remote Folder Picker
 
 SSH 프로젝트의 **기본 폴더는 URI의 경로 부분**이다(`ssh://user@host:port/경로`). Add SSH Project 시트의 `Browse…`가 원격을 훑어 그 칸을 채우면 나머지는 기존 길을 그대로 탄다 — `createProject`가 URI로 저장하고, `startSession`이 `ssh -t 'cd 경로 && exec $SHELL'`로 연다. `RemoteDirectoryLister`가 목록을, `RemoteFolderPickerSheet`/`RemoteFolderPickerModel`이 화면을 맡는다.

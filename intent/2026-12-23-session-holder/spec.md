@@ -4,7 +4,7 @@
 - Status: approved (2026-12-25, rev 3)
 
 ## 1. 추가 실측 (2026-12-25)
-intent 이후 확인한 것만 적는다. 코드는 `prototype/`.
+intent 이후 확인한 것만 적는다. 코드는 이 폴더의 `prototype/`에 있었다(git 이력).
 
 - **모드 복원**: nvim, claude, codex 0.180.0, less, zsh에서 빠진 모드 0. 기준은 프로그램보다 먼저 붙은 터미널이 받은 전체 바이트다. codex는 다시 붙은 뒤 빈 줄 하나가 줄어 아래가 한 줄 밀린 적이 있다. codex의 재배치이고 내용은 같다.
 - **Ghostty의 터미널 라이브러리로 상태 옮기기**(`prototype/vt.c`): `libghostty-vt`에 출력을 먹이고 상태를 VT로 내보내 새 터미널에 넣었다. 리뷰가 찾은 함정(제목 속에 숨은 질의, `ESC Z`, OSC 21·52, 1049h 뒤 47l, 1002h 뒤 1000l, 악의적인 kitty pop, 다시 그리지 않는 alt 화면, RIS, origin 모드)과 nvim·claude·codex·less·top·셸의 실제 출력, 모두 19가지에서 원본과 복원본이 같았다. 복원 바이트가 유발한 답은 0이다(원래 바이트는 답을 유발했다). 20MB 해석에 약 33ms, 10MB 한도에서 메모리 +9MB, 831KB 복원 바이트를 만드는 데 5ms.

@@ -294,7 +294,6 @@ final class AppModel: ObservableObject {
     /// the surface's own or a holder's.
     private func openHost(
         for session: SessionViewData,
-        isLocal: Bool = true,
         command: String? = nil,
         initialInput: String? = nil,
         sshInfo: SSHConnectionInfo? = nil,
@@ -304,7 +303,7 @@ final class AppModel: ObservableObject {
         var initialInput = initialInput
         let id = session.id
         heldTabs.removeValue(forKey: id)?.stopWatching()
-        if mayHold, isLocal, command == nil, let sessionHolders {
+        if mayHold, command == nil, let sessionHolders {
             let isRunning = sessionHolders.isRunning(id)
             let relay = isRunning || sessionHolders.opensNewTabs
                 ? sessionHolders.command(for: id, attachOnly: isRunning) : nil
@@ -944,7 +943,7 @@ final class AppModel: ObservableObject {
             lastCwd: cwd,
             workspacePath: workspacePath
         )
-        openHost(for: session, isLocal: transport == "local", command: command, initialInput: initialInput, sshInfo: sshInfo)
+        openHost(for: session, command: command, initialInput: initialInput, sshInfo: sshInfo, mayHold: transport == "local")
         if !allSessions.contains(where: { $0.id == sessionID }) {
             allSessions.append(session)
         }
