@@ -121,7 +121,7 @@ static void test_attach_only(void) {
   r = start(holder, "stale", true, NULL); CHECK(WITHIN(2, reaped(r)), "waits on a dead socket"); r = OPEN("stale", "echo FRESH; sleep 30"); CHECK(WITHIN(5, shows(r, "FRESH")), "a dead socket blocks a new shell"); end("stale"); drop(r);
 }
 static void test_environment(void) {
-  char app[128], command[512]; snprintf(app, sizeof app, "%s.app", dir); snprintf(command, sizeof command, "mkdir -p %s/Contents/MacOS %s/Contents/Resources/terminfo %s/Contents/Resources/ghostty && cp %s %s/Contents/MacOS/h", app, app, app, holder, app); CHECK(!system(command), "setup");
+  char app[128], command[512]; snprintf(app, sizeof app, "%s.app", dir); snprintf(command, sizeof command, "mkdir -p %s/Contents/MacOS %s/Contents/Resources/terminfo %s/Contents/Resources/ghostty && cp '%s' %s/Contents/MacOS/h", app, app, app, holder, app); CHECK(!system(command), "setup");
   char exe[160]; snprintf(exe, sizeof exe, "%s/Contents/MacOS/h", app); setenv("TERMINFO", "/old/bundle/terminfo", 1); mode_t old = umask(027);
   Relay *r = start(exe, "env", false, "echo \"[$TERMINFO][$GHOSTTY_RESOURCES_DIR][$(umask)][$PWD][$(stty size)]\"; ls /dev/fd | tr '\\n' ' '; echo ok; sleep 30"); umask(old);
   CHECK(WITHIN(5, shows(r, "ok\r\n")), "nothing: %s", r->out); char want[512], cwd[256], real[1024]; getcwd(cwd, sizeof cwd); realpath(app, real); snprintf(want, sizeof want, "[%s/Contents/Resources/terminfo][%s/Contents/Resources/ghostty][0027][%s][40 120]", real, real, cwd);

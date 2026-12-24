@@ -118,7 +118,7 @@ final class StoreLock {
     deinit { close(descriptor) }
 
     /// Two spellings of one store must be one lock. The store may not exist yet.
-    private static func resolved(_ path: String) -> String {
+    static func resolved(_ path: String) -> String {
         func real(_ path: String) -> String? {
             guard let p = realpath(path, nil) else { return nil }
             defer { free(p) }

@@ -64,7 +64,7 @@ intent 이후 확인한 것만 적는다. 코드는 `prototype/`.
 **언어는 C.** 프로세스 API와 `libghostty-vt`가 모두 C이고 시제품이 출발점이 된다.
 
 ## 3. 어디에 두나
-- 앱 번들 안의 `CodeSpark Sessions.app`(LSUIElement)에 holder, terminfo, shell integration을 넣고 함께 서명·공증한다. holder가 그 번들의 `CFBundleExecutable`이다(그래야 권한 창에 번들 이름이 나온다). 스크립트로 복사하지 않고 별도 타깃으로 만들어 embed & sign 한다. `project.yml`과 pbxproj를 함께 고친다.
+- 앱 번들 안의 `CodeSpark Sessions.app`(LSUIElement)에 holder, terminfo, shell integration을 넣고 함께 서명·공증한다. holder가 그 번들의 `CFBundleExecutable`이다(그래야 권한 창에 번들 이름이 나온다). 앱의 빌드 단계 스크립트가 컴파일하고 앱과 같은 인증서로 서명한다(`SessionHolder/bundle.sh`).
 - 앱은 쓰기 전에 이것을 `~/Library/Application Support/<bundle id>/holder/<내용 해시>/`로 복사한다. 임시 이름으로 복사한 뒤 `rename`한다. 도는 서명된 실행 파일을 그 자리에서 덮으면 커널이 그 프로세스를 죽인다. holder와 셸은 이 사본만 본다. 앱 번들을 갈아 끼워도 도는 셸의 `TERMINFO`가 남는다.
 - 옛 사본은 지우지 않는다. 몇 MB이고, 잘못 지우면 도는 셸이 망가진다. 쌓여서 문제가 되면 그때 넣는다.
 - 소켓은 `~/.local/state/codespark/<스토어 경로의 짧은 해시>/<session id>`, 디렉터리 0700. Application Support 아래는 unix 소켓 경로 한도(104바이트)를 넘기 쉽다. `$TMPDIR`은 시스템이 청소한다. 그래도 한도를 넘으면 그 탭은 지금 방식으로 연다.

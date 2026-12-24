@@ -39,10 +39,12 @@ spec이 따로 떼어 확인한 것을 실제 앱에서 본다. 여기서 막히
   - `exited`를 들은 제어 연결이 없으면 화면 연결을 최대 5초 열어 둔다. 앱이 늦게 물어도 이유를 듣는다.
 
 ## C. 번들과 사본
-- [ ] `CodeSpark Sessions` 타깃을 `project.yml`과 pbxproj에 넣고 embed & sign 한다. terminfo와 shell integration을 그 안에 넣는다.
-- [ ] `SessionHelper`: 내용 해시로 사본을 만들고(임시 이름 → `rename`) 실행 파일 경로를 준다. 사본의 서명이 유효하고 **cdhash가 번들 안의 것과 같은지** 본다. 팀 이름으로 보면 ad-hoc 서명인 Debug에서 기능이 조용히 꺼진다. 실패하면 nil이고 탭은 지금 방식으로 열린다.
-- [ ] 테스트: 번들 내용, 두 번 만들어도 같음, 망가진 사본은 **다른 이름으로** 새로 만듦(도는 실행 파일을 덮지 않는다), 소켓 경로가 104바이트를 넘으면 nil.
+- [x] `CodeSpark Sessions` 타깃을 `project.yml`과 pbxproj에 넣고 embed & sign 한다. terminfo와 shell integration을 그 안에 넣는다.
+- [x] `SessionHelper`: 내용 해시로 사본을 만들고(임시 이름 → `rename`) 실행 파일 경로를 준다. 사본의 서명이 유효하고 **cdhash가 번들 안의 것과 같은지** 본다. 팀 이름으로 보면 ad-hoc 서명인 Debug에서 기능이 조용히 꺼진다. 실패하면 nil이고 탭은 지금 방식으로 열린다.
+- [x] 테스트: 번들 내용, 두 번 만들어도 같음, 망가진 사본은 **다른 이름으로** 새로 만듦(도는 실행 파일을 덮지 않는다), 소켓 경로가 104바이트를 넘으면 nil.
   → verify: Debug에서 **nil이 아니다**. Release는 `codesign --verify --deep --strict`와 팀 확인.
+  → 결과(2026-12-25): 별도 Xcode 타깃 대신 **빌드 단계 스크립트**(`SessionHolder/bundle.sh`)로 만들고 거기서 서명한다. 앱이 나중에 바깥에서 서명하며 봉인한다. 하드닝을 켠 Release(ad-hoc)가 `--deep --strict`를 통과하고, 안의 파일 하나를 바꾸면 실패한다. Developer ID 서명과 공증은 CI가 처음 확인한다(이 Mac에서는 키체인 허용 창이 필요했다).
+  - 사본 폴더의 이름이 곧 cdhash다. 안의 모든 파일을 덮는 값이라 내용 해시를 따로 재지 않는다.
 
 ## D. 스토어
 - [ ] 빨강(zig): live 행 셋 중 둘의 id를 넘기면 둘은 `live`로 남고 하나만 `interrupted`가 된다. 남긴 둘의 프로젝트에는 중단 기록이 생기지 않는다. 빈 목록이면 지금과 같다.

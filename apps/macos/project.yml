@@ -92,6 +92,9 @@ targets:
           # -a preserves the symlinks the terminfo db may contain (aliases).
           mkdir -p "$RES/terminfo"
           rsync -a --delete "$TERMINFO_SRC/" "$RES/terminfo/"
+      - name: Bundle the session holder
+        basedOnDependencyAnalysis: false
+        script: '"$SRCROOT/SessionHolder/bundle.sh"'
     dependencies:
       - framework: ../../vendor/ghostty/macos/GhosttyKit.xcframework
         embed: false

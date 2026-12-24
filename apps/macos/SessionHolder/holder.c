@@ -446,7 +446,7 @@ static int relay(const char *directory, const char *id, bool attach_only, char *
   struct winsize size = {.ws_row = 24, .ws_col = 80};
   int fd = -1;
   uint8_t status = 0;
-  double deadline = now() + 5, next_start = 0;
+  double deadline = now() + 15, next_start = 0;   // macOS may inspect a new executable first
   if (!attach_only) use_own_resources();
   while (true) {
     if ((fd = connect_socket()) >= 0) {

@@ -13,6 +13,7 @@
 		3D0FEFA3FAB6C31107E3A49C /* WorkspaceSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1939CC7F1565F920FF0B4C7F /* WorkspaceSelectionTests.swift */; };
 		A1B2C3D40002E5F600001002 /* AppBundleMetadataTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40001E5F600001001 /* AppBundleMetadataTests.swift */; };
 		8D814E72E6E4F335A4DC6D52 /* StoreLockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4C72FDADEF2F800A81AECF2 /* StoreLockTests.swift */; };
+		374E055D0FD6A9ABF6E1A0D4 /* SessionHelperTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 042C29D5C8C7ED4ABA6A585F /* SessionHelperTests.swift */; };
 		A1B2C3D40007E5F600001007 /* RestoredScreenReplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40006E5F600001006 /* RestoredScreenReplayTests.swift */; };
 		A1B2C3D40013E5F600001011 /* TerminalFontSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40013E5F600001010 /* TerminalFontSettingsTests.swift */; };
 		D7E1A2B3C4D50011E5F600001011 /* SidebarTypographyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E1A2B3C4D50010E5F600001010 /* SidebarTypographyTests.swift */; };
@@ -55,6 +56,7 @@
 		A3C9A10ACAD571C82C1DCB74 /* MockProjectCoreClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23C1F099F0619FDF11DD53CF /* MockProjectCoreClient.swift */; };
 		A8AC8F45878B94C9B42EF42E /* CoreText.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 18CA500C962BD0EB2F45C89C /* CoreText.framework */; };
 		ADC7C90A0E6B40786204C136 /* GhosttyTerminalHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6465D8D71A356DB935A2D94C /* GhosttyTerminalHost.swift */; };
+		955B3EA6ED7FCA47EF264421 /* SessionHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0BFB7A860784AC32D37D5A92 /* SessionHelper.swift */; };
 		C32074958E57BD4DEAFFCCC1 /* AppModel+Monitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = F6AB5E91D161AAA64F9501C4 /* AppModel+Monitor.swift */; };
 		D7E1A2B3C4D50029E5F600001029 /* AppModel+Sidebar.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E1A2B3C4D50028E5F600001028 /* AppModel+Sidebar.swift */; };
 		D7E1A2B3C4D50031E5F600001031 /* Selection.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E1A2B3C4D50030E5F600001030 /* Selection.swift */; };
@@ -125,6 +127,7 @@
 		61B66760C324727703F07319 /* GhosttyRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyRuntime.swift; sourceTree = "<group>"; };
 		63111BBE479AA199E252A364 /* ProjectCoreClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectCoreClient.swift; sourceTree = "<group>"; };
 		6465D8D71A356DB935A2D94C /* GhosttyTerminalHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GhosttyTerminalHost.swift; sourceTree = "<group>"; };
+		0BFB7A860784AC32D37D5A92 /* SessionHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionHelper.swift; sourceTree = "<group>"; };
 		6636DE130FE4EDE8CE895CF3 /* SessionTabBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionTabBarView.swift; sourceTree = "<group>"; };
 		A1B2C3D40003E5F600001003 /* RestoredScreenReplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestoredScreenReplay.swift; sourceTree = "<group>"; };
 		D7E1A2B3C4D50024E5F600001024 /* Subprocess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Subprocess.swift; sourceTree = "<group>"; };
@@ -144,6 +147,7 @@
 		1939CC7F1565F920FF0B4C7F /* WorkspaceSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSelectionTests.swift; sourceTree = "<group>"; };
 		A1B2C3D40001E5F600001001 /* AppBundleMetadataTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBundleMetadataTests.swift; sourceTree = "<group>"; };
 		A4C72FDADEF2F800A81AECF2 /* StoreLockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreLockTests.swift; sourceTree = "<group>"; };
+		042C29D5C8C7ED4ABA6A585F /* SessionHelperTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SessionHelperTests.swift; sourceTree = "<group>"; };
 		A1B2C3D40006E5F600001006 /* RestoredScreenReplayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestoredScreenReplayTests.swift; sourceTree = "<group>"; };
 		A1B2C3D40013E5F600001010 /* TerminalFontSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalFontSettingsTests.swift; sourceTree = "<group>"; };
 		D7E1A2B3C4D50010E5F600001010 /* SidebarTypographyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarTypographyTests.swift; sourceTree = "<group>"; };
@@ -261,6 +265,7 @@
 				1939CC7F1565F920FF0B4C7F /* WorkspaceSelectionTests.swift */,
 				A1B2C3D40001E5F600001001 /* AppBundleMetadataTests.swift */,
 				A4C72FDADEF2F800A81AECF2 /* StoreLockTests.swift */,
+				042C29D5C8C7ED4ABA6A585F /* SessionHelperTests.swift */,
 				A1B2C3D40006E5F600001006 /* RestoredScreenReplayTests.swift */,
 				A1B2C3D40013E5F600001010 /* TerminalFontSettingsTests.swift */,
 				D7E1A2B3C4D50010E5F600001010 /* SidebarTypographyTests.swift */,
@@ -328,6 +333,7 @@
 				257D067859E4ABC83E423AF3 /* ClipboardImageHandler.swift */,
 				61B66760C324727703F07319 /* GhosttyRuntime.swift */,
 				6465D8D71A356DB935A2D94C /* GhosttyTerminalHost.swift */,
+				0BFB7A860784AC32D37D5A92 /* SessionHelper.swift */,
 				BDF23B602753F8B2AC6D2D29 /* GhosttyTerminalSurfaceView.swift */,
 				5EBC0F80B881E43ADC44ABFA /* KeyEventRouter.swift */,
 				CBE1DCBDAC0F1AD453524CED /* NoOpTerminalHost.swift */,
@@ -412,6 +418,7 @@
 				C17E8870134F39DF9DFB380A /* Resources */,
 				34E16C43B362353B10DC387C /* Frameworks */,
 				A1B2C3D40005E5F600001005 /* Bundle Ghostty resources (terminfo + shell integration) */,
+				D92AE51414FEB7297C69E669 /* Bundle the session holder */,
 			);
 			buildRules = (
 			);
@@ -545,6 +552,25 @@
 			shellPath = /bin/sh;
 			shellScript = "# Ships the two Ghostty resource trees the app needs at runtime, and FAILS\n# the build if either is missing — a phase that half-runs used to produce a\n# bundle with no terminfo (or no shell integration), and the breakage only\n# surfaces when a real shell resolves TERM. Regenerate them with\n# scripts/build-ghostty.sh (which runs `zig build` in vendor/ghostty).\nset -euo pipefail\n\nGHOSTTY_SHARE=\"$SRCROOT/../../vendor/ghostty/zig-out/share\"\nRES=\"$BUILT_PRODUCTS_DIR/$CONTENTS_FOLDER_PATH/Resources\"\n\n# 1) Shell integration (OSC 7 cwd reporting, prompt marks). Ghostty finds it\n#    through GHOSTTY_RESOURCES_DIR, which GhosttyRuntime points at Resources/ghostty.\nSHELL_SRC=\"$GHOSTTY_SHARE/ghostty/shell-integration\"\nif [ ! -d \"$SHELL_SRC\" ]; then\n  echo \"error: ghostty shell-integration not found at $SHELL_SRC\"\n  echo \"       run scripts/build-ghostty.sh to generate vendor/ghostty/zig-out\"\n  exit 1\nfi\nmkdir -p \"$RES/ghostty\"\nrsync -a --delete \"$SHELL_SRC\" \"$RES/ghostty/\"\n\n# 2) terminfo database. libghostty forces TERM=xterm-ghostty and computes\n#    TERMINFO=dirname(GHOSTTY_RESOURCES_DIR)/terminfo — i.e. Resources/terminfo,\n#    a SIBLING of ghostty/, not inside it (Exec.zig). The macOS sentinel entry\n#    is terminfo/78/xterm-ghostty (78 = hex 'x', resourcesdir.zig). Without it,\n#    every shell gets a TERM it cannot resolve and line editing misrenders.\nTERMINFO_SRC=\"$GHOSTTY_SHARE/terminfo\"\nif [ ! -f \"$TERMINFO_SRC/78/xterm-ghostty\" ]; then\n  echo \"error: ghostty terminfo db missing at $TERMINFO_SRC/78/xterm-ghostty\"\n  echo \"       run scripts/build-ghostty.sh to generate vendor/ghostty/zig-out\"\n  exit 1\nfi\n# --delete is scoped to Resources/terminfo so it can never touch other resources.\n# -a preserves the symlinks the terminfo db may contain (aliases).\nmkdir -p \"$RES/terminfo\"\nrsync -a --delete \"$TERMINFO_SRC/\" \"$RES/terminfo/\"\n";
 		};
+		D92AE51414FEB7297C69E669 /* Bundle the session holder */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Bundle the session holder";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/SessionHolder/bundle.sh\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -569,6 +595,7 @@
 				3D0FEFA3FAB6C31107E3A49C /* WorkspaceSelectionTests.swift in Sources */,
 				A1B2C3D40002E5F600001002 /* AppBundleMetadataTests.swift in Sources */,
 				8D814E72E6E4F335A4DC6D52 /* StoreLockTests.swift in Sources */,
+				374E055D0FD6A9ABF6E1A0D4 /* SessionHelperTests.swift in Sources */,
 				A1B2C3D40007E5F600001007 /* RestoredScreenReplayTests.swift in Sources */,
 				A1B2C3D40013E5F600001011 /* TerminalFontSettingsTests.swift in Sources */,
 				D7E1A2B3C4D50011E5F600001011 /* SidebarTypographyTests.swift in Sources */,
@@ -606,6 +633,7 @@
 					A1B2C3D40009E5F600001009 /* AppShortcuts.swift in Sources */,
 				A014AF3F565FAEE68A6AF58D /* GhosttyRuntime.swift in Sources */,
 				ADC7C90A0E6B40786204C136 /* GhosttyTerminalHost.swift in Sources */,
+				955B3EA6ED7FCA47EF264421 /* SessionHelper.swift in Sources */,
 				4F7109283E67CEE1A8CA7425 /* GhosttyTerminalSurfaceView.swift in Sources */,
 				A1A3C945D732C2265CE7F237 /* GitBranchService.swift in Sources */,
 				60C7CF3D0995795AD79893D3 /* GitWorktreeService.swift in Sources */,
