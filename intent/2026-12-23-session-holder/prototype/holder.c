@@ -8,6 +8,8 @@
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
+#include <spawn.h>
+extern char **environ; extern int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t *, int);
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -111,8 +113,9 @@ static void sendModes(int fd) {
 static int isQuery(const char *q, int n) {     // q = whole escape sequence
   char f = q[n - 1];
   if (q[1] == '[') return f == 'c' || f == 'n' || (n == 4 && !memcmp(q, "\e[?u", 4)) || (f == 'p' && q[n - 2] == '$') ||
-                          (f == 'q' && q[2] == '>') || f == 't' || (n > 4 && f == 'm' && q[2] == '?');
-  if (q[1] == ']') return memmem(q, n, ";?", 2) != 0 || !memcmp(q, "\e]52", 4);   // and never rewrite the clipboard
+                          (f == 'q' && q[2] == '>') || f == 't' || (n > 4 && f == 'm' && q[2] == '?') ||
+                          ((f == 'h' || f == 'l') && (memmem(q, n, "1049", 4) || memmem(q, n, "1047", 4)));   // modes are sent separately
+  if (q[1] == ']') return memmem(q, n, ";?", 2) != 0 || !memcmp(q, "\e]52", 4) || !memcmp(q, "\e]9;", 4) || !memcmp(q, "\e]777", 5);   // and never rewrite the clipboard
   return q[1] == 'P' || q[1] == '_';
 }
 static void replay(int fd) {
@@ -146,8 +149,7 @@ static int run(const char *path, char **cmd) {
   int ls = socket(AF_UNIX, SOCK_STREAM, 0);
   umask(077);
   if (bind(ls, (void *)&a, sizeof a) || listen(ls, 4)) die("bind");
-  if (fork()) _exit(0);
-  setsid(); signal(SIGHUP, SIG_IGN); signal(SIGPIPE, SIG_IGN);
+  signal(SIGHUP, SIG_IGN); signal(SIGPIPE, SIG_IGN);
   int pty; struct winsize ws = {24, 80, 0, 0};
   fcntl(ls, F_SETFD, FD_CLOEXEC);
   pid_t child = forkpty(&pty, NULL, NULL, &ws);
@@ -163,7 +165,7 @@ static int run(const char *path, char **cmd) {
     if (f[0].revents) {
       ssize_t n = read(pty, buf, sizeof buf);
       if (n <= 0) break;                                   // shell and everything on its tty are gone
-      keep(buf, n); track(buf, n);
+      for (ssize_t i = 0; i < n; i++) { int was = alt(); track(buf + i, 1); if (!was) keep(buf + i, 1); }
       if (cl >= 0 && writeAll(cl, buf, n)) { close(cl); cl = -1; continue; }
     }
     if (cl >= 0 && f[2].revents) {
@@ -187,7 +189,7 @@ static int run(const char *path, char **cmd) {
       if (h[0] != 'A' || readAll(c, h + 1, 5)) { close(c); continue; }
       if (cl >= 0) close(cl);                              // newest attach wins
       cl = c;
-      if (h[1] & A) h[1] = alt() ? M | W : R | M;
+      if (h[1] & A) h[1] = alt() ? R | M | W : R | M;
       if (h[1] & R) replay(cl);
       if (h[1] & M) sendModes(cl);
       int r = h[2] << 8 | h[3], co = h[4] << 8 | h[5];
@@ -224,7 +226,14 @@ static int attach(const char *path, const char *fl) {
 }
 
 int main(int c, char **v) {
-  if (c >= 4 && !strcmp(v[1], "run")) return run(v[2], v + 3);
+  if (c >= 4 && !strcmp(v[1], "hold")) return run(v[2], v + 3);
+  if (c >= 4 && !strcmp(v[1], "run")) {
+    // One spawn, no double fork: macOS keys permissions to the pid that disclaimed, so that pid must be the one that stays.
+    posix_spawnattr_t a; posix_spawnattr_init(&a); pid_t p; v[1] = "hold";
+    posix_spawnattr_setflags(&a, POSIX_SPAWN_SETSID); responsibility_spawnattrs_setdisclaim(&a, 1);
+    int e = posix_spawnp(&p, v[0], 0, &a, v, environ); if (e) { errno = e; die("spawn"); }
+    return 0;
+  }
   if (c >= 3 && !strcmp(v[1], "attach")) return attach(v[2], c > 3 ? v[3] : "mw");
   if (c == 3 && !strcmp(v[1], "pid")) {
     struct sockaddr_un a = addr(v[2]); int s = socket(AF_UNIX, SOCK_STREAM, 0); char b[64]; ssize_t n;

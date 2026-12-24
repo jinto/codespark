@@ -10,17 +10,14 @@ launch(){ open -n -g --env CODESPARK_STORE_PATH=$ST --env "CODESPARK_HOLDER_CMD=
 pids(){ for t in tui shell; do (cd $T/$t; printf "$t=%s " $($D/holder pid tab.sock 2>&1)); done; echo; }
 ask(){ : > $T/tui/in.log; kill -USR1 "$(cd $T/tui; $D/holder pid tab.sock)"; sleep .7; cat $T/tui/in.log; }
 gone(){ for i in $(seq 40); do kill -0 $P 2>/dev/null || { echo "app $P gone"; return; }; sleep .25; done; echo "APP STILL RUNNING $P"; }
-echo "== first launch"; launch; echo "app=$P"; pids; ask
-(cd $T/shell; $D/holder type tab.sock $'x=KEPT; seq 1 200; printf \'\\e[31mred\\e[0m\\n\'\r'); sleep .5
-echo "== crash (SIGKILL)"; kill -9 $P; gone; sleep 1; pids
-(cd $T/shell; $D/holder type tab.sock $'echo while-app-was-dead $x\r')
-: > $T/tui/in.log; launch; echo "relaunched app=$P"; pids; echo "typed into TUI by reattach:"; cat $T/tui/in.log; echo "modes:"; ask
-echo "== normal quit"; osascript -e "with timeout of 5 seconds
-tell application \"System Events\" to return 1
-end timeout" >/dev/null 2>&1; /usr/bin/python3 - $P <<'PY' 2>/dev/null || osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSRunningApplication.runningApplicationWithProcessIdentifier($P).terminate" 
-import sys; from AppKit import NSRunningApplication as R; R.runningApplicationWithProcessIdentifier_(int(sys.argv[1])).terminate()
-PY
-gone; sleep 1; pids
-echo "== what libghostty had on screen at quit"; sqlite3 $ST "select s.title, n.cols||'x'||n.rows, cast(n.payload as text) from snapshots n join sessions s on s.id=n.session_id order by n.created_at desc limit 2" | cut -c1-6000 | tail -c 3000
-echo; echo "== relaunch"; launch; echo "app=$P"; pids; ask; echo "$P" > $T/app.pid
-echo "== coalition/parents"; for t in tui shell; do p=$(cd $T/$t; $D/holder pid tab.sock); ps -o pid,ppid,pgid,lstart,command -p $p; ps -o pid,ppid,command -p $(ps -o ppid= -p $p); done
+printf '#!/bin/sh\nexport GHOSTTY_RESOURCES_DIR=/private/tmp/claude-501/s/121547935080/scratchpad/holder/../dd/Build/Products/Debug/CodeSpark.app/Contents/Resources/ghostty ZDOTDIR=/private/tmp/claude-501/s/121547935080/scratchpad/holder/../dd/Build/Products/Debug/CodeSpark.app/Contents/Resources/ghostty/shell-integration/zsh GHOSTTY_SHELL_FEATURES=title\nexec /bin/zsh -l\n' > $T/shell/prog
+say(){ (cd $T/shell; $D/holder type tab.sock "$1"); }
+snap(){ sqlite3 $ST "select cast(n.payload as text) from snapshots n join sessions s on s.id=n.session_id where s.title='$1' order by n.created_at desc limit 1"; }
+cwd(){ sqlite3 $ST "select state,last_cwd from sessions where title='shell' order by created_at desc, rowid desc limit 1"; }
+printf '#!/bin/sh\nS=$PWD/tab.sock; [ -S "$S" ] || case "$PWD" in */tui) ;; */shell) ;; *) S=$PWD/../shell/tab.sock;; esac\n[ -S "$S" ] || %s/holder run "$S" ./prog\nsleep .2\nexec %s/holder attach "$S" a\n' $D $D > $T/tab
+launch; pids; sleep 1; echo "cwd before: $(cwd)"; mkdir -p "$T/한글 dir"; say $'cd "'"$T"$'/한글 dir"\r'; sleep 1.5; echo "cwd after cd: $(cwd)"
+say $'echo BEFORE-VIM; seq 1 30\r'; sleep .5; say $'nvim -n '$D$'/holder.c\r'; sleep 2; for i in $(seq 60); do say $'\004'; say $'\025'; done; sleep 1
+echo "== crash inside nvim"; kill -9 $P; gone; launch; pids; echo "cwd after relaunch: $(cwd)"; sleep .5; say $':q\r'; sleep 1; say $'echo AFTER-VIM\r'; sleep .7
+osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSRunningApplication.runningApplicationWithProcessIdentifier($P).terminate" >/dev/null; gone
+echo "== screen after :q"; snap shell | grep -v '^ *$' | cut -c1-110 | tail -46
+for t in tui shell; do kill -9 $(cd $T/$t; $D/holder pid tab.sock); done
