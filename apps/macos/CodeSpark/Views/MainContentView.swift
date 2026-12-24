@@ -121,7 +121,7 @@ struct MainContentView: View {
                let project = model.selection.onScreen,
                project.id == projectID {
                 let interruptedCount = project.interruptedSessions.count
-                if model.liveSessions.isEmpty && interruptedCount > 0 {
+                if model.hasOnlyReattachedTabs && interruptedCount > 0 {
                     Button("Restore \(interruptedCount) tab\(interruptedCount == 1 ? "" : "s")") {
                         Task { await model.restoreInterruptedTabs(projectID: projectID) }
                     }
@@ -172,6 +172,8 @@ struct MainContentView: View {
                     #if GHOSTTY_FIRST
                     if let surfaceView = model.hosts[session.id]?.surfaceNSView as? GhosttyTerminalSurfaceView {
                         TerminalSurfaceHostView(surfaceView: surfaceView, isActive: session.id == model.activeSessionID)
+                            // A tab can be given a new surface; without this SwiftUI keeps the old one up.
+                            .id(ObjectIdentifier(surfaceView))
                     }
                     #else
                     TerminalSurfaceHostView(session: session, isActive: session.id == model.activeSessionID)

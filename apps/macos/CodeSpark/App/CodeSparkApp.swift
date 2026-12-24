@@ -28,6 +28,12 @@ struct CodeSparkApp: App {
                 #else
                 TerminalHostFactory(loadGhosttyApp: { nil }).makeHost(for: session)
                 #endif
+            },
+            sessionHolders: SessionHolders(store: ProjectCoreClient.storePath) {
+                SessionHelper.installed(under: FileManager.default
+                    .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                    .appendingPathComponent(Bundle.main.bundleIdentifier ?? "CodeSpark")
+                    .appendingPathComponent("holder"))
             }
         ))
     }
@@ -194,6 +200,9 @@ struct CodeSparkApp: App {
         }
         GhosttyRuntime.shared.onSurfacePwd = { [weak model] surface, cwd in
             model?.handleSurfacePwd(surface, cwd: cwd)
+        }
+        GhosttyRuntime.shared.onSurfaceChildExited = { [weak model] surface in
+            model?.handleSurfaceChildExited(surface) ?? false
         }
         GhosttyRuntime.shared.onSurfaceNotification = { [weak model] surface in
             model?.handleSurfaceNotification(surface)

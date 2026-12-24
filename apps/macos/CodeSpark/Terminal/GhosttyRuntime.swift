@@ -25,6 +25,10 @@ final class GhosttyRuntime {
     /// (OSC 9 / OSC 777) — Claude Code's way of saying it is waiting on an answer.
     var onSurfaceNotification: ((UnsafeMutableRawPointer) -> Void)?
 
+    /// A surface's process ended. Returns whether we take it from here; otherwise
+    /// Ghostty prints its own message.
+    var onSurfaceChildExited: (@MainActor (UnsafeMutableRawPointer) -> Bool)?
+
     /// Coalesces wakeup signals: skip dispatch if a tick is already queued.
     /// Uses os_unfair_lock for thread-safe access from Ghostty's C runtime thread.
     private let tickLock = OSAllocatedUnfairLock(initialState: false)
@@ -99,6 +103,13 @@ final class GhosttyRuntime {
                         GhosttyRuntime.shared.onSurfaceNotification?(surface)
                     }
                     return true
+                }
+                // Answered on the spot — Ghostty acts on the return value. It asks
+                // from `ghostty_app_tick`, which only the main thread runs.
+                if action.tag == GHOSTTY_ACTION_SHOW_CHILD_EXITED,
+                   target.tag == GHOSTTY_TARGET_SURFACE,
+                   let surface = target.target.surface {
+                    return MainActor.assumeIsolated { GhosttyRuntime.shared.onSurfaceChildExited?(surface) ?? false }
                 }
                 guard action.tag == GHOSTTY_ACTION_PWD,
                       target.tag == GHOSTTY_TARGET_SURFACE,

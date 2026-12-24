@@ -29,6 +29,27 @@ final class AppModel: ObservableObject {
     }
     @Published var liveSessions: [SessionViewData] = []
 
+    /// Nil when there can be none: tests, or a home folder too deep for a socket.
+    let sessionHolders: (any SessionHolding)?
+    /// Tabs whose surface only relays to a holder.
+    private var heldTabs: [String: HeldTab] = [:]
+    /// Rows that were left live at launch because their shells were running.
+    private var reattachedIDs: Set<String> = []
+    private var relayFailures: [String: [Date]] = [:]
+    /// How long to wait for a holder to say why its relay ended.
+    var relayGrace: TimeInterval = 1
+
+    private struct HeldTab {
+        let stopWatching: () -> Void
+        private(set) var shellPID: pid_t?
+        /// `.exited` or `.lost`, once either has been heard.
+        private(set) var hasEnded: SessionEvent?
+        init(stopWatching: @escaping () -> Void) { self.stopWatching = stopWatching }
+        mutating func hear(_ event: SessionEvent) {
+            if case .ready(let pid) = event { shellPID = pid } else { hasEnded = event }
+        }
+    }
+
     /// All sessions across all projects — keeps Ghostty surfaces alive during project switches
     @Published private(set) var allSessions: [SessionViewData] = []
     @Published var loadErrorMessage: String?
@@ -210,9 +231,11 @@ final class AppModel: ObservableObject {
     init(
         core: ProjectCoreClientProtocol,
         terminalFactory: @escaping (SessionViewData) -> any TerminalHostProtocol = { _ in NoOpTerminalHost() },
-        defaults: UserDefaults = .standard
+        defaults: UserDefaults = .standard,
+        sessionHolders: (any SessionHolding)? = nil
     ) {
         self.core = core
+        self.sessionHolders = sessionHolders
         self.terminalFactory = terminalFactory
         self.defaults = defaults
         if let data = defaults.data(forKey: StorageKeys.projectGroups),
@@ -238,19 +261,120 @@ final class AppModel: ObservableObject {
         }
         liveSessions = project.liveSessions
         for session in liveSessions where hosts[session.id] == nil {
+            // Its shell was running at launch and has gone since: bring back what
+            // was on its screen, not an empty prompt.
+            var replay: String?
+            if reattachedIDs.contains(session.id), sessionHolders?.isRunning(session.id) == false {
+                replay = ((try? await core.latestSnapshot(sessionID: session.id)) ?? nil)
+                    .flatMap { RestoredScreenReplay.prepare(snapshot: $0) }
+                guard hosts[session.id] == nil else { continue }
+            }
             if !allSessions.contains(where: { $0.id == session.id }) {
                 allSessions.append(session)
             }
-            var host = terminalFactory(session)
-            host.delegate = self
-            host.attach(sessionID: session.id, command: nil, initialInput: nil)
-            hosts[session.id] = host
+            openHost(for: session, initialInput: replay)
         }
         // Reopening a project must not throw away which tab its active worktree
         // was on — the first one is only the fallback.
         activeSessionID = rememberedSession() ?? visibleSessions.first?.id
         syncProjectSessionDetails()
     }
+
+    // MARK: - Tabs whose shells live outside the app
+
+    /// Gives a tab its terminal. The one place that decides whether the shell is
+    /// the surface's own or a holder's.
+    private func openHost(
+        for session: SessionViewData,
+        isLocal: Bool = true,
+        command: String? = nil,
+        initialInput: String? = nil,
+        sshInfo: SSHConnectionInfo? = nil,
+        mayHold: Bool = true
+    ) {
+        var command = command
+        var initialInput = initialInput
+        let id = session.id
+        heldTabs.removeValue(forKey: id)?.stopWatching()
+        if mayHold, isLocal, command == nil, let sessionHolders {
+            let isRunning = sessionHolders.isRunning(id)
+            if isRunning || sessionHolders.opensNewTabs,
+               let relay = sessionHolders.command(for: id, attachOnly: isRunning) {
+                command = relay
+                // Input goes to whatever is running, which is no longer a prompt.
+                if isRunning { initialInput = nil }
+                heldTabs[id] = HeldTab(stopWatching: sessionHolders.watch(id) { [weak self] event in
+                    self?.heldTabs[id]?.hear(event)
+                })
+            }
+        }
+        var host = terminalFactory(session)
+        host.delegate = self
+        #if GHOSTTY_FIRST
+        if let sshInfo, let ghosttyHost = host as? GhosttyTerminalHost {
+            ghosttyHost.sshConnectionInfo = sshInfo
+        }
+        #endif
+        host.attach(sessionID: id, command: command, initialInput: initialInput)
+        hosts[id] = host
+    }
+
+    /// The process a held tab's surface was running is gone. Why decides what the
+    /// tab does next, and only the holder knows: Ghostty's exit code is not to be
+    /// trusted on macOS, and it is the relay's anyway.
+    func relayDidEnd(sessionID id: String) async {
+        guard let ended = hosts[id], heldTabs[id] != nil else { return }
+        // The holder says why before it hangs up, but on another connection.
+        let deadline = Date().addingTimeInterval(relayGrace)
+        while heldTabs[id]?.hasEnded == nil, Date() < deadline {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        // Closed, or reopened, while we waited.
+        guard hosts[id] === ended, let tab = heldTabs[id],
+              let session = allSessions.first(where: { $0.id == id }) else { return }
+
+        if tab.hasEnded == .exited {
+            terminalHostDidClose(
+                sessionID: id,
+                snapshot: ended.extractSnapshot() ?? TerminalSnapshotViewData(cols: 0, rows: 0, lines: []),
+                closeReason: .processExited
+            )
+            return
+        }
+        let recent = (relayFailures[id] ?? []).filter { $0.timeIntervalSinceNow > -60 }
+        relayFailures[id] = recent + [Date()]
+        if sessionHolders?.isRunning(id) == true {
+            // The shell is fine. A dead surface closes at the next key, so it
+            // gets a new one rather than a second life.
+            guard recent.count < 3 else {
+                loadErrorMessage = "“\(session.title)” is still running, but its screen can't be reached. Restart CodeSpark to try again."
+                return
+            }
+            openHost(for: session)
+        } else {
+            let screen = ended.extractRestoreSnapshot().flatMap { RestoredScreenReplay.prepare(snapshot: $0) }
+            // Never answered means it can't be started here; another try would
+            // fail the same way in front of the user.
+            openHost(for: session, initialInput: tab.shellPID == nil ? nil : screen,
+                     mayHold: tab.shellPID != nil && recent.count < 3)
+        }
+        // `hosts` isn't published, and the view on screen is the dead one.
+        objectWillChange.send()
+    }
+
+    func isHeld(sessionID: String) -> Bool { heldTabs[sessionID] != nil }
+
+    /// The shell to judge a tab by. A held tab's surface runs only the relay,
+    /// which never has children and would read as idle for good.
+    func shellPID(of sessionID: String) -> pid_t? {
+        if let tab = heldTabs[sessionID] { return tab.shellPID }
+        return hosts[sessionID]?.shellPID
+    }
+
+    /// Nothing here was opened by the user in this run: every tab is one we
+    /// attached to again. An offer to restore the rest still makes sense then,
+    /// and stops making sense the moment they open a terminal of their own.
+    var hasOnlyReattachedTabs: Bool { liveSessions.allSatisfy { reattachedIDs.contains($0.id) } }
 
     /// The tab the active workspace was last on, if it is still open here.
     private func rememberedSession() -> String? {
@@ -263,7 +387,8 @@ final class AppModel: ObservableObject {
     func load() async {
         do {
             if !hasReconciledOnLaunch {
-                try await core.reconcileInterruptedSessions(running: [])
+                reattachedIDs = sessionHolders?.running() ?? []
+                try await core.reconcileInterruptedSessions(running: reattachedIDs)
                 hasReconciledOnLaunch = true
             }
             let projects = try await core.listProjectSummaries()
@@ -365,7 +490,7 @@ final class AppModel: ObservableObject {
                 }
                 refreshAgentSessions()
                 if promptForRecovery,
-                   liveSessions.isEmpty,
+                   hasOnlyReattachedTabs,
                    !detail.interruptedSessions.isEmpty {
                     pendingWorkspaceRecoveryProjectID = id
                 }
@@ -778,15 +903,7 @@ final class AppModel: ObservableObject {
             lastCwd: cwd,
             workspacePath: workspacePath
         )
-        var host = terminalFactory(session)
-        host.delegate = self
-        #if GHOSTTY_FIRST
-        if let sshInfo, let ghosttyHost = host as? GhosttyTerminalHost {
-            ghosttyHost.sshConnectionInfo = sshInfo
-        }
-        #endif
-        host.attach(sessionID: sessionID, command: command, initialInput: initialInput)
-        hosts[sessionID] = host
+        openHost(for: session, isLocal: transport == "local", command: command, initialInput: initialInput, sshInfo: sshInfo)
         if !allSessions.contains(where: { $0.id == sessionID }) {
             allSessions.append(session)
         }
@@ -901,7 +1018,8 @@ final class AppModel: ObservableObject {
     func restoreInterruptedTabs(projectID: String) async {
         guard let project = selection.detail,
               project.id == projectID,
-              liveSessions.isEmpty,
+              restoreProgress == nil,
+              hasOnlyReattachedTabs,
               !project.interruptedSessions.isEmpty else {
             pendingWorkspaceRecoveryProjectID = nil
             return
@@ -1176,7 +1294,14 @@ final class AppModel: ObservableObject {
     }
 
     func closeSession(id: String) {
-        guard let host = hosts[id] else { return }
+        guard let host = hosts[id] else {
+            // No terminal, because its project was never opened in this run — but
+            // its shell is running, and closing the tab is what ends it.
+            if sessionHolders?.isRunning(id) == true {
+                terminalHostDidClose(sessionID: id, snapshot: TerminalSnapshotViewData(cols: 0, rows: 0, lines: []), closeReason: .userClosed)
+            }
+            return
+        }
         closingSessionIDs.insert(id)
         host.close(sessionID: id)
     }
@@ -1459,18 +1584,35 @@ final class AppModel: ObservableObject {
     }
 
     func handleSurfaceClose(_ surfaceView: GhosttyTerminalSurfaceView, processAlive: Bool) {
-        guard let (sessionID, host) = hosts.first(where: { _, host in
+        guard let (sessionID, _) = hosts.first(where: { _, host in
             host.surfaceNSView === surfaceView
         }) else {
             NSLog("[CodeSpark] surface close for a view no tab owns — nothing reaped")
             return
         }
-        guard !closingSessionIDs.contains(sessionID) else { return }
+        surfaceAskedToClose(sessionID: sessionID)
+    }
+
+    /// Whether the exit was a held tab's relay, and so ours to deal with. False
+    /// leaves Ghostty to say "Process exited", which is where an ssh tab shows
+    /// why it could not connect.
+    func handleSurfaceChildExited(_ surface: UnsafeMutableRawPointer) -> Bool {
+        guard let (sessionID, _) = hosts.first(where: { _, host in
+            (host.surfaceNSView as? GhosttyTerminalSurfaceView)?.surface == surface
+        }), isHeld(sessionID: sessionID) else { return false }
+        Task { await relayDidEnd(sessionID: sessionID) }
+        return true
+    }
+    #endif
+
+    /// A surface whose process is gone asks to be closed at the next key.
+    func surfaceAskedToClose(sessionID: String) {
+        // A held tab's shell may well be running: `relayDidEnd` finds out.
+        guard let host = hosts[sessionID], !closingSessionIDs.contains(sessionID), !isHeld(sessionID: sessionID) else { return }
         let snapshot = host.extractSnapshot()
             ?? TerminalSnapshotViewData(cols: 0, rows: 0, lines: [])
         terminalHostDidClose(sessionID: sessionID, snapshot: snapshot, closeReason: .processExited)
     }
-    #endif
 
     /// Projects the user has asked to see every worktree of. Not remembered
     /// across launches: it answers "show me the rest, now", and a tree that
@@ -1554,6 +1696,10 @@ extension AppModel: TerminalHostDelegate {
         // Always clean up global state regardless of which project is selected
         allSessions.removeAll { $0.id == sessionID }
         hosts.removeValue(forKey: sessionID)
+        heldTabs.removeValue(forKey: sessionID)?.stopWatching()
+        relayFailures.removeValue(forKey: sessionID)
+        // Closing a tab ends its shell; quitting the app never comes through here.
+        if closeReason == .userClosed { sessionHolders?.end(sessionID) }
         closingSessionIDs.remove(sessionID)
         debounceTasks[sessionID]?.cancel()
         debounceTasks.removeValue(forKey: sessionID)

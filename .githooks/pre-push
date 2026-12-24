@@ -66,4 +66,12 @@ xcodebuild -project apps/macos/CodeSpark.xcodeproj \
   test-without-building \
   $SKIP_UI
 
+# The app, the relay and the holder together: quit, crash, update, a dead relay.
+# Unit tests can't make a surface, so nothing else would notice a tab whose shell
+# is gone. Works with the screen locked.
+echo "🐚 Pre-push: shells outliving the app..."
+PRODUCTS=$(DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild -project apps/macos/CodeSpark.xcodeproj \
+  -scheme CodeSpark -configuration Debug -showBuildSettings 2>/dev/null | awk '$1 == "BUILT_PRODUCTS_DIR" { print $3; exit }')
+uv run --no-project python scripts/session-holder-e2e.py "$PRODUCTS/CodeSpark.app"
+
 echo "✅ All tests passed."

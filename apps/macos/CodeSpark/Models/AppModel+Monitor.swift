@@ -59,7 +59,7 @@ extension AppModel {
         }
 
         let oldState = sessionStates[sessionID]
-        var newState = TerminalStateDetector.detect(shellPID: host.shellPID) { host.extractSnapshot() }
+        var newState = TerminalStateDetector.detect(shellPID: shellPID(of: sessionID)) { host.extractSnapshot() }
         // An ask outranks the poll — the asking program is a running child —
         // until the shell is back: then whoever asked is gone, keystroke or not.
         if newState == .idle {
