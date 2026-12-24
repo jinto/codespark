@@ -26,9 +26,10 @@ protocol SessionHolding: AnyObject {
     func watch(_ id: String, _ listener: @escaping @MainActor (SessionEvent) -> Void) -> () -> Void
     /// Returns at once; a holder that doesn't answer must not freeze the app.
     func end(_ id: String)
-    /// Ends every shell, and comes back when they have been told — for quitting,
-    /// after which nobody is left to tell them.
-    func endAll()
+    /// For quitting, after which nobody is left to tell a holder anything:
+    /// comes back once every `end` so far has been delivered, and with `endingAll`
+    /// one to each shell still running.
+    func finish(endingAll: Bool)
 }
 
 final class SessionHolders: SessionHolding {
@@ -37,12 +38,26 @@ final class SessionHolders: SessionHolding {
     private let helper: () -> URL?
     /// Checking a signature reads the whole bundle; once a launch is enough.
     private lazy var executable = helper()
+    private let ending = DispatchGroup()
 
     init?(store: String, defaults: UserDefaults = .standard, helper: @escaping () -> URL?) {
         guard let directory = SessionHelper.socketDirectory(forStore: store) else { return nil }
         self.directory = directory
         self.defaults = defaults
         self.helper = helper
+        removeLeftovers()
+    }
+
+    /// A holder tidies up after itself, but not after a restart of the Mac. Ids are
+    /// never used again, so nobody else would. Only at launch: this app is alone
+    /// on the store, and has not started a holder yet.
+    private func removeLeftovers() {
+        for file in (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? [] where file.hasSuffix(".lock") {
+            let id = String(file.dropLast(5))
+            guard !isRunning(id) else { continue }
+            unlink("\(directory)/\(id)")
+            unlink("\(directory)/\(file)")
+        }
     }
 
     var opensNewTabs: Bool { defaults.bool(forKey: StorageKeys.keepsShellsRunning) }
@@ -116,11 +131,12 @@ final class SessionHolders: SessionHolding {
 
     func end(_ id: String) {
         guard isRunning(id) else { return }
-        DispatchQueue.global(qos: .userInitiated).async { self.askToEnd(id) }
+        DispatchQueue.global(qos: .userInitiated).async(group: ending) { self.askToEnd(id) }
     }
 
-    func endAll() {
-        let ids = Array(running())
+    func finish(endingAll: Bool) {
+        _ = ending.wait(timeout: .now() + 2)
+        let ids = endingAll ? Array(running()) : []
         // Side by side: each may take the full wait of a holder that is stuck.
         DispatchQueue.concurrentPerform(iterations: ids.count) { askToEnd(ids[$0]) }
     }

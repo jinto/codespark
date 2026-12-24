@@ -61,6 +61,11 @@ enum ProjectCoreClient {
                 atPath: (dbPath as NSString).deletingLastPathComponent,
                 withIntermediateDirectories: true
             )
+            // Quit and open again right away, and the old one is still saving its
+            // screens: give it a moment before taking it for a running app.
+            for _ in 0..<15 {
+                do { return try LiveProjectCoreClient(storePath: dbPath) } catch is StoreLock.HeldByAnother { usleep(100_000) }
+            }
             return try LiveProjectCoreClient(storePath: dbPath)
         } catch let held as StoreLock.HeldByAnother {
             // What opening an app twice does everywhere else: the running one

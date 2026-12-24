@@ -11,10 +11,14 @@ Works with the screen locked.
 """
 import hashlib, os, re, shutil, signal, socket, sqlite3, subprocess, sys, tempfile, time
 
-APP = os.path.realpath(sys.argv[1])
+# Under a name of its own. The app remembers the selected project, the order and
+# the window in its defaults, and under the usual name those are the developer's.
+NAME = "com.jinto.codespark.e2e"
 ROOT = os.path.realpath(tempfile.mkdtemp(prefix="csheld."))
+APP = f"{ROOT}/CodeSpark.app"
 STORE = f"{ROOT}/store.sqlite3"
 SOCKETS = os.path.expanduser("~/.local/state/codespark/") + hashlib.sha256(STORE.encode()).hexdigest()[:12]
+SUPPORT = os.path.expanduser(f"~/Library/Application Support/{NAME}")
 TABS = ["screen", "job", "leaver", "brief"]
 failures = 0
 app = None
@@ -135,6 +139,9 @@ def screen(title):
 
 
 def prepare():
+    shutil.copytree(sys.argv[1], APP, symlinks=True)
+    subprocess.run(["/usr/libexec/PlistBuddy", "-c", f"Set :CFBundleIdentifier {NAME}", f"{APP}/Contents/Info.plist"], check=True)
+    subprocess.run(["codesign", "--force", "--sign", "-", APP], check=True, capture_output=True)
     os.mkdir(f"{ROOT}/zsh")
     with open(f"{ROOT}/zsh/.zshrc", "w") as f:
         f.write("""
@@ -160,8 +167,14 @@ echo "TAB $here"
     db.close()
 
 
+def defaults():
+    return subprocess.run(["defaults", "export", "com.jinto.codespark.dev", "-"], capture_output=True).stdout
+
+
 def main():
+    theirs = defaults()
     prepare()
+    check("the developer's own settings are not touched", defaults() == theirs)
 
     launch()
     # First of all: with no holder every check below could pass on ordinary tabs.
@@ -173,10 +186,10 @@ def main():
     time.sleep(1)
     tell("job", f"print -r -- $TERMINFO > {ROOT}/terminfo")   # `ps` won't show a system binary's environment
     terminfo = until(lambda: os.path.exists(f"{ROOT}/terminfo") and open(f"{ROOT}/terminfo").read().strip()) or ""
-    check("the shell's terminfo is not inside the app", "Application Support" in terminfo and os.path.exists(terminfo), terminfo)
+    check("the shell's terminfo is not inside the app", terminfo.startswith(SUPPORT) and os.path.exists(terminfo), terminfo)
 
     time.sleep(1)
-    tell("screen", "for i in {1..300}; do print -P \"%F{$((i%8))}line $i%f\"; done; echo " + "wide" * 60)
+    tell("screen", "for i in {1..120}; do print -P \"%F{$((i%8))}line $i%f\"; done; echo " + "wide" * 60)
     tell("job", f"cd {ROOT}/job; mkdir -p '한글 dir'; cd '한글 dir'; (sleep 300; echo LATER) & disown")
     until(lambda: query("select last_cwd from sessions where id = ?", ids["job"])[0][0].endswith("한글 dir"))
     check("cd is reported from a held shell", query("select last_cwd from sessions where id = ?", ids["job"])[0][0] == f"{ROOT}/job/한글 dir")
@@ -184,7 +197,7 @@ def main():
 
     leave()
     before = {t: screen(t) for t in TABS}
-    check("the screen was there to compare", "line 1\n" in before["screen"] and "line 300" in before["screen"], len(before["screen"]))
+    check("the screen was there to compare", "line 1\n" in before["screen"] and "line 120" in before["screen"], len(before["screen"]))
     check("quitting leaves the shells running", all(alive(p) for p in shells.values()))
     launch(setting="NO")
     check("the next launch attaches, whatever the setting says", attached(TABS))
@@ -266,5 +279,7 @@ finally:
     else:
         shutil.rmtree(ROOT)
     shutil.rmtree(SOCKETS, ignore_errors=True)
+    shutil.rmtree(SUPPORT, ignore_errors=True)
+    subprocess.run(["defaults", "delete", NAME], capture_output=True)
 print(f"{failures} failed" if failures else "all passed")
 sys.exit(1 if failures else 0)

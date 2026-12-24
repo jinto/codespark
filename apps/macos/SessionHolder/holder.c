@@ -231,8 +231,12 @@ static void attach_screen(int fd, uint16_t rows, uint16_t cols, char **command) 
   // questions to nobody (fish then hangs for ten seconds) and at the wrong size.
   struct winsize size = {.ws_row = rows ? rows : 24, .ws_col = cols ? cols : 80};
   state_resize(state, size.ws_col, size.ws_row);
-  shell = forkpty(&pty, NULL, NULL, &size);
-  if (shell < 0) fail("forkpty");
+  // With many tabs opening at once macOS now and then refuses one (measured:
+  // errno -6, 2 of 324). Asking again works.
+  for (int tries = 0; (shell = forkpty(&pty, NULL, NULL, &size)) < 0; tries++) {
+    if (tries == 20) fail("forkpty");
+    usleep(20000);
+  }
   if (!shell) run_shell(command);
   fcntl(pty, F_SETFD, FD_CLOEXEC);
   fcntl(pty, F_SETFL, O_NONBLOCK);
@@ -365,7 +369,7 @@ static int hold(char **command) {
         // Hanging up is how a terminal closes: the kernel tells the shell and its foreground job.
         if (pty >= 0) close(pty);
         pty = -1;
-        kill(shell, SIGHUP);
+        if (shell_status < 0) kill(shell, SIGHUP);   // reaped, its pid may be anyone's
       }
     }
     if (f[1].revents) accept_client(listener, command);

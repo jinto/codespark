@@ -24,7 +24,7 @@ final class HeldTabTests: XCTestCase {
             return {}
         }
         func end(_ id: String) { ended.append(id); runningIDs.remove(id) }
-        func endAll() { runningIDs.sorted().forEach(end) }
+        func finish(endingAll: Bool) { if endingAll { runningIDs.sorted().forEach(end) } }
         @MainActor func say(_ event: SessionEvent, about id: String) { listeners[id]?(event) }
     }
 

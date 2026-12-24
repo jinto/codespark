@@ -12,4 +12,5 @@ $CC -DSTART_SECONDS=2 -o "$OUT/holder" state.c holder.c "$LIB" &
 xcrun clang -std=gnu17 -O1 -Wall -o "$OUT/test_holder" test_holder.c &
 for job in $(jobs -p); do wait "$job"; done
 "$OUT/test_state" fixtures/*.vt
-"$OUT/test_holder" "$OUT/holder" "$@"
+# The sanitizer hoards freed memory, and one test watches the holder's size.
+ASAN_OPTIONS=quarantine_size_mb=1 "$OUT/test_holder" "$OUT/holder" "$@"

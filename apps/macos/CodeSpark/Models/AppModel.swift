@@ -392,7 +392,7 @@ final class AppModel: ObservableObject {
     /// way: the next launch attaches to a shell or brings back its screen.
     func prepareToQuit() {
         saveAllSessionsForRestore()
-        if endsSessionsOnQuit { sessionHolders?.endAll() }
+        sessionHolders?.finish(endingAll: endsSessionsOnQuit)
     }
 
     func endStraySessions() {

@@ -14,10 +14,11 @@ final class CodeSparkUITests: XCTestCase {
     /// The pre-push hook hands over a copy of the developer's store: these tests
     /// need real projects, but on the real store they would attach to — and
     /// close — shells that are really running.
-    private func launchOnACopyOfTheStore() {
-        if let store = ProcessInfo.processInfo.environment["UITEST_STORE"] {
-            app.launchEnvironment["CODESPARK_STORE_PATH"] = store
-        }
+    /// The runner is sandboxed and can't make the copy itself.
+    private func launchOnACopyOfTheStore() throws {
+        app.launchEnvironment["CODESPARK_STORE_PATH"] = try XCTUnwrap(
+            ProcessInfo.processInfo.environment["UITEST_STORE"],
+            "set TEST_RUNNER_UITEST_STORE to a copy of the dev store, as .githooks/pre-push does")
         app.launch()
     }
 
@@ -105,7 +106,7 @@ final class CodeSparkUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        launchOnACopyOfTheStore()
+        try launchOnACopyOfTheStore()
         XCTAssertTrue(
             app.windows.firstMatch.waitForExistence(timeout: 20),
             "app window never appeared"
