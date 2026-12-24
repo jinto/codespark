@@ -12,6 +12,7 @@
 		05775B2732E4FEE5DF603358 /* ProjectFlowTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8CA1F37A49DC57DD259D7C23 /* ProjectFlowTests.swift */; };
 		3D0FEFA3FAB6C31107E3A49C /* WorkspaceSelectionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1939CC7F1565F920FF0B4C7F /* WorkspaceSelectionTests.swift */; };
 		A1B2C3D40002E5F600001002 /* AppBundleMetadataTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40001E5F600001001 /* AppBundleMetadataTests.swift */; };
+		8D814E72E6E4F335A4DC6D52 /* StoreLockTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4C72FDADEF2F800A81AECF2 /* StoreLockTests.swift */; };
 		A1B2C3D40007E5F600001007 /* RestoredScreenReplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40006E5F600001006 /* RestoredScreenReplayTests.swift */; };
 		A1B2C3D40013E5F600001011 /* TerminalFontSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40013E5F600001010 /* TerminalFontSettingsTests.swift */; };
 		D7E1A2B3C4D50011E5F600001011 /* SidebarTypographyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E1A2B3C4D50010E5F600001010 /* SidebarTypographyTests.swift */; };
@@ -142,6 +143,7 @@
 		8CA1F37A49DC57DD259D7C23 /* ProjectFlowTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectFlowTests.swift; sourceTree = "<group>"; };
 		1939CC7F1565F920FF0B4C7F /* WorkspaceSelectionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceSelectionTests.swift; sourceTree = "<group>"; };
 		A1B2C3D40001E5F600001001 /* AppBundleMetadataTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppBundleMetadataTests.swift; sourceTree = "<group>"; };
+		A4C72FDADEF2F800A81AECF2 /* StoreLockTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StoreLockTests.swift; sourceTree = "<group>"; };
 		A1B2C3D40006E5F600001006 /* RestoredScreenReplayTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestoredScreenReplayTests.swift; sourceTree = "<group>"; };
 		A1B2C3D40013E5F600001010 /* TerminalFontSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalFontSettingsTests.swift; sourceTree = "<group>"; };
 		D7E1A2B3C4D50010E5F600001010 /* SidebarTypographyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarTypographyTests.swift; sourceTree = "<group>"; };
@@ -258,6 +260,7 @@
 				7A3E1D5BC82F49A0E61D8B3C /* UIVerificationTests.swift */,
 				1939CC7F1565F920FF0B4C7F /* WorkspaceSelectionTests.swift */,
 				A1B2C3D40001E5F600001001 /* AppBundleMetadataTests.swift */,
+				A4C72FDADEF2F800A81AECF2 /* StoreLockTests.swift */,
 				A1B2C3D40006E5F600001006 /* RestoredScreenReplayTests.swift */,
 				A1B2C3D40013E5F600001010 /* TerminalFontSettingsTests.swift */,
 				D7E1A2B3C4D50010E5F600001010 /* SidebarTypographyTests.swift */,
@@ -565,6 +568,7 @@
 				B4F28A6E1D93C7520EAF6D91 /* UIVerificationTests.swift in Sources */,
 				3D0FEFA3FAB6C31107E3A49C /* WorkspaceSelectionTests.swift in Sources */,
 				A1B2C3D40002E5F600001002 /* AppBundleMetadataTests.swift in Sources */,
+				8D814E72E6E4F335A4DC6D52 /* StoreLockTests.swift in Sources */,
 				A1B2C3D40007E5F600001007 /* RestoredScreenReplayTests.swift in Sources */,
 				A1B2C3D40013E5F600001011 /* TerminalFontSettingsTests.swift in Sources */,
 				D7E1A2B3C4D50011E5F600001011 /* SidebarTypographyTests.swift in Sources */,

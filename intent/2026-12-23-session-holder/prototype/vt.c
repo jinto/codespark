@@ -10,7 +10,7 @@ static void add(Buf *b, const void *p, size_t n) { b->p = realloc(b->p, b->n + n
 static void put(GhosttyTerminal t, const void *p, size_t n) { ghostty_terminal_vt_write(t, p, n); }
 static GhosttyTerminal mk(void) { GhosttyTerminal t = NULL; if (ghostty_terminal_new(NULL, &t, 120, 40)) { puts("new failed"); exit(1); } size_t m = 10u << 20; if (ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &m)) puts("limit not set"); return t; }
 static Buf fmt(GhosttyTerminal t) {
-  GhosttyFormatterTerminalOptions o = {.size = sizeof o, .emit = GHOSTTY_FORMATTER_FORMAT_VT};
+  GhosttyFormatterTerminalOptions o = {.size = sizeof o, .emit = GHOSTTY_FORMATTER_FORMAT_VT, .unwrap = 1};
   o.extra = (GhosttyFormatterTerminalExtra){.size = sizeof o.extra, .modes = 1, .scrolling_region = 1, .tabstops = 0, .pwd = 1, .keyboard = 1,
     .screen = {.size = sizeof o.extra.screen, .cursor = 1, .style = 1, .hyperlink = 1, .protection = 1, .kitty_keyboard = 1, .charsets = 1}};
   GhosttyFormatter f; Buf b = {0}; uint8_t *p = NULL; size_t n = 0;
@@ -55,6 +55,10 @@ int main(int c, char **v) {
   C("alt that never redraws", "shell\r\n\x1b[?1049h\x1b[Hpress any key\x1b[?1000;1006;2004h");
   C("RIS", "old\r\nold\r\n\x1b" "cnew$ ");
   C("origin mode + margins", "\x1b[5;10r\x1b[?6h\x1b[3;4Hx");
+  C("soft-wrapped long line", "$ 0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789 end\r\n$ ");
+  C("wrapped with wide chars at the edge", "0123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890\xed\x95\x9c\xea\xb8\x80 x\r\n");
+  C("exactly full line then newline", "012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789\r\nnext");
+  C("trailing colored blanks", "\x1b[44mab   \x1b[K\x1b[0m\r\nnext");
   C("in-band size reports", "\x1b[?2048h$ ");
   { Buf b = {0}; char l[64]; for (int i = 0; i < 3000; i++) { int k = snprintf(l, 64, "line %d\r\n", i); add(&b, l, k); } S(&b, "$ "); bad += check("3000 lines of scrollback", b.p, b.n); S(&b, "\x1b[?1049hTUI"); bad += check("scrollback hidden under a TUI", b.p, b.n); }
   for (int i = 1; i < c; i++) { FILE *f = fopen(v[i], "rb"); Buf b = {0}; char k[65536]; size_t n; while ((n = fread(k, 1, sizeof k, f))) add(&b, k, n); fclose(f); const char *s = strrchr(v[i], '/'); bad += check(s ? s + 1 : v[i], b.p, b.n); }

@@ -6,23 +6,31 @@ import UserNotifications
 @main
 struct CodeSparkApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
-    @StateObject private var model = AppModel(
-        core: ProjectCoreClient.live,
-        // Through `TerminalHostFactory` rather than repeating its body: the
-        // factory had tests and no production caller, and this had the same
-        // decision written out a second time.
-        terminalFactory: { session in
-            #if GHOSTTY_FIRST
-            TerminalHostFactory(loadGhosttyApp: { GhosttyRuntime.shared.app }).makeHost(for: session)
-            #else
-            TerminalHostFactory(loadGhosttyApp: { nil }).makeHost(for: session)
-            #endif
-        }
-    )
+    @StateObject private var model: AppModel
     @AppStorage(StorageKeys.selectedProjectID) private var savedProjectID: String = ""
     @AppStorage(StorageKeys.hasCompletedOnboarding) private var hasCompletedOnboarding = false
     @AppStorage(StorageKeys.isSidebarVisible) private var isSidebarVisible = true
     @Environment(\.scenePhase) private var scenePhase
+
+    init() {
+        // Opened here, not in the `StateObject` closure: SwiftUI runs that inside
+        // a view update, where leaving because another app has the store — or
+        // putting up the alert that it won't open — aborts in AttributeGraph.
+        let core = ProjectCoreClient.live
+        _model = StateObject(wrappedValue: AppModel(
+            core: core,
+            // Through `TerminalHostFactory` rather than repeating its body: the
+            // factory had tests and no production caller, and this had the same
+            // decision written out a second time.
+            terminalFactory: { session in
+                #if GHOSTTY_FIRST
+                TerminalHostFactory(loadGhosttyApp: { GhosttyRuntime.shared.app }).makeHost(for: session)
+                #else
+                TerminalHostFactory(loadGhosttyApp: { nil }).makeHost(for: session)
+                #endif
+            }
+        ))
+    }
 
     var body: some Scene {
         WindowGroup {

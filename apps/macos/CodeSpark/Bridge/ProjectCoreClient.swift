@@ -39,6 +39,11 @@ enum ProjectCoreClient {
            !override.isEmpty {
             return override
         }
+        // The unit-test host is this app, and `live` is built before anything
+        // can tell it not to load: it opened the developer's real store.
+        if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil {
+            return NSTemporaryDirectory() + "CodeSparkTests-\(getpid()).sqlite3"
+        }
         let appName = Bundle.main.bundleIdentifier ?? "CodeSpark"
         return FileManager.default
             .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -56,6 +61,21 @@ enum ProjectCoreClient {
                 withIntermediateDirectories: true
             )
             return try LiveProjectCoreClient(storePath: dbPath)
+        } catch let held as StoreLock.HeldByAnother {
+            // What opening an app twice does everywhere else: the running one
+            // comes forward. Only a holder we can't show needs explaining.
+            NSLog("[CodeSpark] \(dbPath) is open in process \(held.pid) — leaving it to that one")
+            // Its return value says whether the request was allowed, not whether
+            // there is an app to show, so it can't decide this.
+            if let running = NSRunningApplication(processIdentifier: held.pid) {
+                running.activate()
+            } else {
+                let alert = NSAlert()
+                alert.messageText = "CodeSpark is already running"
+                alert.informativeText = "Another copy (process \(held.pid)) has your projects open."
+                alert.runModal()
+            }
+            exit(0)
         } catch {
             NSLog("[CodeSpark] FATAL: Failed to initialize project store at \(dbPath): \(error)")
             let alert = NSAlert()
@@ -68,10 +88,56 @@ enum ProjectCoreClient {
     }
 }
 
-final class LiveProjectCoreClient: ProjectCoreClientProtocol {
-    private let service: OpaquePointer
+/// One app per store. A second one marks every live tab of the first interrupted
+/// and restores them as its own. The kernel drops the lock with the process,
+/// however it ends, so there is nothing stale to clean up.
+final class StoreLock {
+    struct HeldByAnother: Error { let pid: pid_t }
+
+    let descriptor: Int32
 
     init(storePath: String) throws {
+        let path = Self.resolved(storePath) + ".lock"
+        // Close-on-exec: a shell holding this would keep the store shut after we go.
+        descriptor = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            let error = errno
+            var text = [CChar](repeating: 0, count: 16)
+            pread(descriptor, &text, 15, 0)
+            // `deinit` does not run for an init that throws.
+            close(descriptor)
+            guard error == EWOULDBLOCK else { throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO) }
+            throw HeldByAnother(pid: atoi(text))
+        }
+        ftruncate(descriptor, 0)
+        let pid = "\(getpid())"
+        pwrite(descriptor, pid, pid.utf8.count, 0)
+    }
+
+    deinit { close(descriptor) }
+
+    /// Two spellings of one store must be one lock. The store may not exist yet.
+    private static func resolved(_ path: String) -> String {
+        func real(_ path: String) -> String? {
+            guard let p = realpath(path, nil) else { return nil }
+            defer { free(p) }
+            return String(cString: p)
+        }
+        if let store = real(path) { return store }
+        let name = (path as NSString).lastPathComponent
+        let directory = (path as NSString).deletingLastPathComponent
+        return ((real(directory) ?? directory) as NSString).appendingPathComponent(name)
+    }
+}
+
+final class LiveProjectCoreClient: ProjectCoreClientProtocol {
+    private let service: OpaquePointer
+    private let lock: StoreLock
+
+    init(storePath: String) throws {
+        // Before the store: opening it already migrates the schema.
+        lock = try StoreLock(storePath: storePath)
         var status = PROJECT_STATUS_OK
         guard let svc = storePath.withCString({ project_service_new($0, &status) }),
               status == PROJECT_STATUS_OK else {

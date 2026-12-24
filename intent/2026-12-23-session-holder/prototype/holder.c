@@ -4,6 +4,7 @@
 //   holder pid <sock>            print the shell pid
 // Wire: client hello = 'A' flags rows cols (u16 BE) | 'P'. Then client frames: 'i' len16 bytes | 'w' rows cols.
 // Holder -> client is the raw pty stream.
+#include <ghostty/vt.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -18,6 +19,7 @@ extern char **environ; extern int responsibility_spawnattrs_setdisclaim(posix_sp
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <sys/time.h>
 #include <termios.h>
 #include <unistd.h>
 #include <util.h>
@@ -48,100 +50,48 @@ static int readAll(int fd, void *b, size_t n) {
   return 0;
 }
 
-// --- tail ring
-static char *tail; static size_t cap = 1 << 20, total;
-static void keep(const char *b, size_t n) { for (size_t i = 0; i < n; i++) tail[total++ % cap] = b[i]; }
-
-// --- sticky mode tracker: the one-time setup a program never re-sends
-static signed char mode[10000];            // DEC private: 1 set, -1 reset, 0 untouched
-static int kitty[2][32], depth[2], keypad, otherKeys = -1, cursorStyle = -1;
-static int st; static char seq[64]; static int sl;
-static int alt(void) { return mode[1049] == 1 || mode[1047] == 1 || mode[47] == 1; }
-static void csi(char f) {
-  seq[sl] = 0;
-  char p = seq[0]; int a = alt();
-  if (p == '?' && (f == 'h' || f == 'l') && !strchr(seq, '$'))
-    for (char *s = strtok(seq + 1, ";"); s; s = strtok(NULL, ";")) { int m = atoi(s); if (m > 0 && m < 10000) mode[m] = f == 'h' ? 1 : -1; }
-  else if (p == '>' && f == 'u') { if (depth[a] < 31) kitty[a][++depth[a]] = atoi(seq + 1); }
-  else if (p == '<' && f == 'u') { int n = atoi(seq + 1); depth[a] -= n ? n : 1; if (depth[a] < 0) depth[a] = 0; }
-  else if (p == '=' && f == 'u') {
-    int v = atoi(seq + 1), how = 1; char *s = strchr(seq, ';'); if (s) how = atoi(s + 1);
-    int *k = &kitty[a][depth[a]]; *k = how == 2 ? *k | v : how == 3 ? *k & ~v : v;
-  }
-  else if (p == '>' && f == 'm') { int r, v = 0; if (sscanf(seq + 1, "%d;%d", &r, &v) >= 1 && r == 4) otherKeys = v; else if (sl == 1) otherKeys = 0; }
-  else if (f == 'q' && sl && seq[sl - 1] == ' ') cursorStyle = atoi(seq);
+static GhosttyTerminal vt;
+typedef struct { uint8_t *p; size_t n; } Buf;
+static void add(Buf *b, const void *p, size_t n) { b->p = realloc(b->p, b->n + n + 1); memcpy(b->p + b->n, p, n); b->n += n; b->p[b->n] = 0; }
+#define S(b, s) add(b, s, sizeof(s) - 1)
+static void put(GhosttyTerminal t, const void *p, size_t n) { ghostty_terminal_vt_write(t, p, n); }
+static GhosttyTerminal mk(void) { GhosttyTerminal t = NULL; if (ghostty_terminal_new(NULL, &t, 80, 24)) { puts("new failed"); exit(1); } size_t m = 10u << 20; if (ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &m)) die("limit"); m = 1 << 20; if (ghostty_terminal_set(t, GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, &m)) die("continuation"); return t; }
+static Buf fmt(GhosttyTerminal t) {
+  GhosttyFormatterTerminalOptions o = {.size = sizeof o, .emit = GHOSTTY_FORMATTER_FORMAT_VT, .unwrap = 1};
+  o.extra = (GhosttyFormatterTerminalExtra){.size = sizeof o.extra, .modes = 1, .scrolling_region = 1, .tabstops = 0, .pwd = 1, .keyboard = 1,
+    .screen = {.size = sizeof o.extra.screen, .cursor = 1, .style = 1, .hyperlink = 1, .protection = 1, .kitty_keyboard = 1, .charsets = 1}};
+  GhosttyFormatter f; Buf b = {0}; uint8_t *p = NULL; size_t n = 0;
+  if (ghostty_formatter_terminal_new(NULL, &f, t, o) || ghostty_formatter_format_alloc(f, NULL, &p, &n)) { puts("fmt failed"); exit(1); }
+  add(&b, p ? p : (uint8_t *)"", n); ghostty_free(NULL, p, n); ghostty_formatter_free(f); return b;
 }
-static void track(const char *b, size_t n) {
-  for (size_t i = 0; i < n; i++) {
-    unsigned char c = b[i];
-    switch (st) {
-    case 0: if (c == 27) st = 1; break;
-    case 1:
-      st = 0;
-      if (c == '[') { st = 2; sl = 0; }
-      else if (c == ']' || c == 'P' || c == '_' || c == '^') st = 3;
-      else if (c == '=' || c == '>') keypad = c == '=';
-      else if (c == 'c') { memset(mode, 0, sizeof mode); memset(kitty, 0, sizeof kitty); depth[0] = depth[1] = keypad = 0; otherKeys = cursorStyle = -1; }
-      break;
-    case 2:
-      if (c >= 0x40 && c <= 0x7e) { csi(c); st = 0; }
-      else if (c == 27) st = 1;
-      else if (sl < 63) seq[sl++] = c;
-      break;
-    case 3: if (c == 7) st = 0; else if (c == 27) st = 4; break;   // string body: never parsed as modes
-    case 4: st = c == '\\' ? 0 : 3; break;
-    }
-  }
+static int alt(GhosttyTerminal t) { GhosttyTerminalScreen s = 0; ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_ACTIVE_SCREEN, &s); return s == GHOSTTY_TERMINAL_SCREEN_ALTERNATE; }
+static GhosttyTerminal hidden(GhosttyTerminal t) {          // a copy that has left alt screen
+  uint8_t *p; size_t n; GhosttySnapshotDecoder d; GhosttyTerminal c = NULL;
+  if (ghostty_snapshot_encode_alloc(t, NULL, &p, &n) || ghostty_snapshot_decoder_new_buf(NULL, &d, p, n) || ghostty_snapshot_decoder_decode(d, &c)) { puts("snapshot failed"); exit(1); }
+  ghostty_snapshot_decoder_free(d); ghostty_free(NULL, p, n); put(c, "\x18\x1b[?1049l", 9); return c;
 }
-static void sendModes(int fd) {
-  static char o[65536]; int n = 0;
-#define P(...) n += snprintf(o + n, sizeof o - n, __VA_ARGS__)
-  int a = alt();
-  P("\e[<99u");                                             // a replayed tail may have pushed already
-  for (int i = 0; i <= depth[0]; i++) if (kitty[0][i]) P(i ? "\e[>%du" : "\e[=%du", kitty[0][i]);
-  static const int alts[] = {47, 1047, 1049};
-  for (int i = 0; i < 3; i++) if (mode[alts[i]] == 1) P("\e[?%dh", alts[i]);
-  if (a) for (int i = 0; i <= depth[1]; i++) if (kitty[1][i]) P(i ? "\e[>%du" : "\e[=%du", kitty[1][i]);
-  for (int m = 1; m < 10000 && n < 60000; m++)
-    if (mode[m] && m != 47 && m != 1047 && m != 1049 && m != 1048 && m != 2026) P("\e[?%d%c", m, mode[m] > 0 ? 'h' : 'l');
-  if (keypad) P("\e=");
-  if (otherKeys > 0) P("\e[>4;%dm", otherKeys);
-  if (cursorStyle >= 0) P("\e[%d q", cursorStyle);
-  writeAll(fd, o, n);
-}
-
-static int isQuery(const char *q, int n) {     // q = whole escape sequence
-  char f = q[n - 1];
-  if (q[1] == '[') return f == 'c' || f == 'n' || (n == 4 && !memcmp(q, "\e[?u", 4)) || (f == 'p' && q[n - 2] == '$') ||
-                          (f == 'q' && q[2] == '>') || f == 't' || (n > 4 && f == 'm' && q[2] == '?') ||
-                          ((f == 'h' || f == 'l') && (memmem(q, n, "1049", 4) || memmem(q, n, "1047", 4)));   // modes are sent separately
-  if (q[1] == ']') return memmem(q, n, ";?", 2) != 0 || !memcmp(q, "\e]52", 4) || !memcmp(q, "\e]9;", 4) || !memcmp(q, "\e]777", 5);   // and never rewrite the clipboard
-  return q[1] == 'P' || q[1] == '_';
-}
-static void replay(int fd) {
-  size_t n = total < cap ? total : cap, s = (total - n) % cap, w = 0, i = 0;
-  char *in = malloc(n + 1), *out = malloc(n + 1);
-  for (size_t k = 0; k < n; k++) in[k] = tail[(s + k) % cap];
-  if (total > cap) { while (i < n && in[i++] != '\n'); if (i == n) i = 0; }              // cut tail: start on a line, not inside a sequence
-  while (i < n) {
-    size_t e = i + 1;
-    if (in[i] == 27 && e < n) {
-      char k = in[e++];
-      if (k == '[') { while (e < n && !(in[e] >= 0x40 && in[e] <= 0x7e)) e++; if (e < n) e++; }
-      else if (strchr("]P_^X", k)) while (e < n) { char c = in[e++]; if (c == 7 && k == ']') break; if (c == 27 && e < n && in[e] == '\\') { e++; break; } }
-      if (isQuery(in + i, e - i)) { i = e; continue; }
-    }
-    memcpy(out + w, in + i, e - i); w += e - i; i = e;
-  }
-  writeAll(fd, out, w); free(in); free(out);
+static void strip(Buf *b, const char *s) { size_t k = strlen(s); for (uint8_t *q; (q = memmem(b->p, b->n, s, k));) { memmove(q, q + k, b->n - (q - b->p) - k); b->n -= k; } }
+static Buf paint(GhosttyTerminal t) {
+  Buf o = {0};
+  if (alt(t)) { GhosttyTerminal h = hidden(t); o = fmt(h); ghostty_terminal_free(h); strip(&o, "\x1b[?2048h"); S(&o, "\x1b[?1049h\x1b[!p\x1b[H"); }
+  Buf s = fmt(t); const char *no[] = {"\x1b[?2026h", "\x1b[?47h", "\x1b[?1047h", "\x1b[?1049h", "\x1b[?2048h"};
+  for (int i = 0; i < 5; i++) strip(&s, no[i]);
+  add(&o, s.p, s.n);
+  GhosttyString ti = {0}; ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_TITLE, &ti);
+  if (ti.len) { S(&o, "\x1b]2;"); for (size_t k = 0; k < ti.len; k++) if ((uint8_t)ti.ptr[k] >= 32 && ti.ptr[k] != 127) add(&o, ti.ptr + k, 1); S(&o, "\x1b\\"); }
+  size_t cn = 0; ghostty_terminal_continuation_buf(t, NULL, 0, &cn);
+  if (cn) { uint8_t *c = malloc(cn); if (!ghostty_terminal_continuation_buf(t, c, cn, &cn)) add(&o, c, cn); free(c); }
+  return o;
 }
 
 static void size(int pty, int r, int c) { struct winsize w = {r, c, 0, 0}; ioctl(pty, TIOCSWINSZ, &w); }
 
+static int pty = -1, cl = -1;
+// Nobody on screen to answer: the holder's own terminal does, or a program started meanwhile waits for its timeout.
+static void answer(GhosttyTerminal t, void *u, const uint8_t *d, size_t n) { (void)t; (void)u; if (cl < 0 && pty >= 0) writeAll(pty, d, n); }
 static int run(const char *path, char **cmd) {
   struct sockaddr_un a = addr(path);
-  if (getenv("HOLD_TAIL")) cap = strtoul(getenv("HOLD_TAIL"), 0, 10);
-  if (!cap || !(tail = malloc(cap))) die("tail");
+  vt = mk(); ghostty_terminal_set(vt, GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void *)answer);
   // A live holder must never lose its socket to a second one.
   int probe = socket(AF_UNIX, SOCK_STREAM, 0);
   if (connect(probe, (void *)&a, sizeof a) == 0) { fprintf(stderr, "already running\n"); return 1; }
@@ -150,22 +100,16 @@ static int run(const char *path, char **cmd) {
   umask(077);
   if (bind(ls, (void *)&a, sizeof a) || listen(ls, 4)) die("bind");
   signal(SIGHUP, SIG_IGN); signal(SIGPIPE, SIG_IGN);
-  int pty; struct winsize ws = {24, 80, 0, 0};
-  fcntl(ls, F_SETFD, FD_CLOEXEC);
-  pid_t child = forkpty(&pty, NULL, NULL, &ws);
-  if (child < 0) die("forkpty");
-  if (!child) { signal(SIGHUP, SIG_DFL); signal(SIGPIPE, SIG_DFL); execvp(cmd[0], cmd); _exit(127); }
+  fcntl(ls, F_SETFD, FD_CLOEXEC); pid_t child = 0;
   int nul = open("/dev/null", O_RDWR); for (int i = 0; i < 3; i++) dup2(nul, i);
-  fcntl(pty, F_SETFD, FD_CLOEXEC);
-
-  int cl = -1; char buf[65536];
+  char buf[65536];
   for (;;) {
     struct pollfd f[3] = {{pty, POLLIN, 0}, {ls, POLLIN, 0}, {cl, POLLIN, 0}};
-    if (poll(f, 3, -1) < 0) { if (errno == EINTR) continue; break; }
+    if (poll(f, 3, child ? -1 : 10000) <= 0) { if (child && errno == EINTR) continue; break; }
     if (f[0].revents) {
       ssize_t n = read(pty, buf, sizeof buf);
       if (n <= 0) break;                                   // shell and everything on its tty are gone
-      for (ssize_t i = 0; i < n; i++) { int was = alt(); track(buf + i, 1); if (!was) keep(buf + i, 1); }
+      put(vt, buf, n);
       if (cl >= 0 && writeAll(cl, buf, n)) { close(cl); cl = -1; continue; }
     }
     if (cl >= 0 && f[2].revents) {
@@ -174,7 +118,7 @@ static int run(const char *path, char **cmd) {
         bad = readAll(cl, h + 1, 2); int n = h[1] << 8 | h[2];
         // ponytail: blocking write; a program that stops reading stdin during a huge paste stalls the holder. Queue it in the real one.
         if (!bad) { bad = readAll(cl, buf, n); if (!bad) writeAll(pty, buf, n); }
-      } else if (!bad && h[0] == 'w') { bad = readAll(cl, h + 1, 4); if (!bad) size(pty, h[1] << 8 | h[2], h[3] << 8 | h[4]); }
+      } else if (!bad && h[0] == 'w') { bad = readAll(cl, h + 1, 4); if (!bad) { ghostty_terminal_resize(vt, h[3] << 8 | h[4], h[1] << 8 | h[2], 0, 0); size(pty, h[1] << 8 | h[2], h[3] << 8 | h[4]); } }
       else bad = 1;
       if (bad) { close(cl); cl = -1; }
     }
@@ -189,34 +133,39 @@ static int run(const char *path, char **cmd) {
       if (h[0] != 'A' || readAll(c, h + 1, 5)) { close(c); continue; }
       if (cl >= 0) close(cl);                              // newest attach wins
       cl = c;
-      if (h[1] & A) h[1] = alt() ? R | M | W : R | M;
-      if (h[1] & R) replay(cl);
-      if (h[1] & M) sendModes(cl);
       int r = h[2] << 8 | h[3], co = h[4] << 8 | h[5];
-      if (h[1] & W) { size(pty, r > 1 ? r - 1 : r + 1, co); usleep(60000); }   // same size = no SIGWINCH
-      size(pty, r, co);
+      ghostty_terminal_resize(vt, co, r, 0, 0);
+      { static int seen; if (seen++) writeAll(cl, "\x1b[H\x1b[2J\x1b[3J", 11); Buf o = paint(vt); writeAll(cl, o.p, o.n); free(o.p); }   // login(1)'s banner, not ours
+      if (!child) {                                        // the shell starts with someone watching, at the real size
+        struct winsize ws = {r, co, 0, 0}; child = forkpty(&pty, NULL, NULL, &ws);
+        if (child < 0) die("forkpty");
+        if (!child) { signal(SIGHUP, SIG_DFL); signal(SIGPIPE, SIG_DFL); umask(022); execvp(cmd[0], cmd); _exit(127); }
+        fcntl(pty, F_SETFD, FD_CLOEXEC);
+      } else size(pty, r, co);
     }
   }
   unlink(path);
-  int s; waitpid(child, &s, 0);
+  int s; if (child > 0) waitpid(child, &s, 0);
   return 0;
 }
 
 static struct termios saved; static volatile sig_atomic_t resized;
 static void restore(void) { tcsetattr(0, TCSANOW, &saved); }
 static void onWinch(int s) { (void)s; resized = 1; }
+static void trace(const char *w, struct winsize *z) { const char *p = getenv("HOLD_TRACE"); if (!p) return; FILE *f = fopen(p, "a"); if (!f) return;
+  struct timeval t; gettimeofday(&t, 0); fprintf(f, "%ld.%03d pid=%d %s %dx%d\n", t.tv_sec, (int)t.tv_usec / 1000, getpid(), w, z->ws_col, z->ws_row); fclose(f); }
 static int attach(const char *path, const char *fl) {
   struct sockaddr_un a = addr(path); int s = socket(AF_UNIX, SOCK_STREAM, 0);
   if (connect(s, (void *)&a, sizeof a)) die("connect");
   if (tcgetattr(0, &saved) == 0) { struct termios t = saved; cfmakeraw(&t); tcsetattr(0, TCSANOW, &t); atexit(restore); }
   struct sigaction sa = {.sa_handler = onWinch}; sigaction(SIGWINCH, &sa, 0); signal(SIGPIPE, SIG_IGN);
-  struct winsize w = {24, 80, 0, 0}; ioctl(0, TIOCGWINSZ, &w);
+  struct winsize w = {24, 80, 0, 0}; ioctl(0, TIOCGWINSZ, &w); trace("start", &w);
   unsigned char h[6] = {'A', 0, w.ws_row >> 8, w.ws_row, w.ws_col >> 8, w.ws_col};
   for (; *fl; fl++) h[1] |= *fl == 'r' ? R : *fl == 'm' ? M : *fl == 'w' ? W : *fl == 'a' ? A : 0;
   writeAll(s, h, 6);
   unsigned char buf[32768];
   for (;;) {
-    if (resized) { resized = 0; ioctl(0, TIOCGWINSZ, &w); unsigned char z[5] = {'w', w.ws_row >> 8, w.ws_row, w.ws_col >> 8, w.ws_col}; writeAll(s, z, 5); }
+    if (resized) { resized = 0; ioctl(0, TIOCGWINSZ, &w); trace("winch", &w); unsigned char z[5] = {'w', w.ws_row >> 8, w.ws_row, w.ws_col >> 8, w.ws_col}; writeAll(s, z, 5); }
     struct pollfd f[2] = {{0, POLLIN, 0}, {s, POLLIN, 0}};
     if (poll(f, 2, -1) < 0) { if (errno == EINTR) continue; break; }
     if (f[1].revents) { ssize_t n = read(s, buf, sizeof buf); if (n <= 0) break; if (writeAll(1, buf, n)) break; }
