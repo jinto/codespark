@@ -149,7 +149,10 @@ static void on_child(int signal) { (void)signal; int saved = errno; (void)!write
 
 /// With no screen attached nobody else can answer, and a program started
 /// meanwhile would sit out its timeout.
-static void answer(const uint8_t *bytes, size_t count) { if (screen < 0 && pty >= 0) enqueue(&to_pty, bytes, count); }
+static void answer(const uint8_t *bytes, size_t count) {
+  // Not without end: a program may ask for ever and never read.
+  if (screen < 0 && pty >= 0 && queued(&to_pty) < QUEUE) enqueue(&to_pty, bytes, count);
+}
 
 static void close_screen(void) { if (screen >= 0) close(screen); screen = -1; clear(&to_screen); clear(&from_screen); }
 
@@ -331,7 +334,13 @@ static int hold(char **command) {
     bool waiting = !shell || ending || shell_status >= 0;
     if (shell_status >= 0 && heard && (screen < 0 || !queued(&to_screen))) break;
     double left = deadline - now();
-    if (waiting && left <= 0) break;
+    if (waiting && left <= 0) {
+      // Asked to end and hung up on, and still there. The user closed this tab;
+      // a shell nobody can reach again must not stay. It is our unreaped child,
+      // so the pid is still its own.
+      if (ending && shell_status < 0) kill(shell, SIGKILL);
+      break;
+    }
     struct pollfd f[4 + CONTROLS] = {
       {.fd = child_pipe[0], .events = POLLIN},
       {.fd = listener, .events = POLLIN},

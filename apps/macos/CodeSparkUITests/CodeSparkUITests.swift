@@ -11,6 +11,16 @@ import XCTest
 final class CodeSparkUITests: XCTestCase {
     let app = XCUIApplication()
 
+    /// The pre-push hook hands over a copy of the developer's store: these tests
+    /// need real projects, but on the real store they would attach to — and
+    /// close — shells that are really running.
+    private func launchOnACopyOfTheStore() {
+        if let store = ProcessInfo.processInfo.environment["UITEST_STORE"] {
+            app.launchEnvironment["CODESPARK_STORE_PATH"] = store
+        }
+        app.launch()
+    }
+
     private var projectRows: XCUIElementQuery {
         app.staticTexts.matching(identifier: "projectName")
     }
@@ -95,7 +105,7 @@ final class CodeSparkUITests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
-        app.launch()
+        launchOnACopyOfTheStore()
         XCTAssertTrue(
             app.windows.firstMatch.waitForExistence(timeout: 20),
             "app window never appeared"

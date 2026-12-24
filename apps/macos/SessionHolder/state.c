@@ -31,6 +31,13 @@ static void on_reply(GhosttyTerminal terminal, void *state, const uint8_t *bytes
   ((State *)state)->reply(bytes, count);
 }
 
+static bool on_size(GhosttyTerminal terminal, void *state, GhosttySizeReportSize *size) {
+  (void)state;
+  *size = (GhosttySizeReportSize){0};   // cells only: nobody here knows how big one is drawn
+  return !ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_COLS, &size->columns)
+      && !ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_ROWS, &size->rows);
+}
+
 State *state_new(uint16_t cols, uint16_t rows, void (*reply)(const uint8_t *, size_t)) {
   State *state = calloc(1, sizeof *state);
   if (!state || ghostty_terminal_new(NULL, &state->terminal, cols, rows)) { free(state); return NULL; }
@@ -38,10 +45,15 @@ State *state_new(uint16_t cols, uint16_t rows, void (*reply)(const uint8_t *, si
   size_t unfinished = 1u << 20;     // off by default, and a snapshot taken mid-sequence needs it
   ghostty_terminal_set(state->terminal, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &scrollback);
   ghostty_terminal_set(state->terminal, GHOSTTY_TERMINAL_OPT_CONTINUATION_MAX_BYTES, &unfinished);
+  // The app's surfaces start with this on (grapheme-width-method = unicode).
+  // Without it an emoji is a cell narrower here than there, and so is the cursor.
+  GhosttyTerminalModeConfig graphemes = {.mode = ghostty_mode_new(2027, false), .value = true};
+  ghostty_terminal_set(state->terminal, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, &graphemes);
   if (reply) {
     state->reply = reply;
     ghostty_terminal_set(state->terminal, GHOSTTY_TERMINAL_OPT_USERDATA, state);
     ghostty_terminal_set(state->terminal, GHOSTTY_TERMINAL_OPT_WRITE_PTY, (const void *)on_reply);
+    ghostty_terminal_set(state->terminal, GHOSTTY_TERMINAL_OPT_SIZE, (const void *)on_size);
   }
   return state;
 }
@@ -63,6 +75,41 @@ static int is_alternate(GhosttyTerminal terminal) {
   return screen == GHOSTTY_TERMINAL_SCREEN_ALTERNATE;
 }
 
+static bool mode(GhosttyTerminal terminal, uint16_t number) {
+  GhosttyTerminalModeConfig query = {.mode = ghostty_mode_new(number, false)};
+  return !ghostty_terminal_get(terminal, GHOSTTY_TERMINAL_DATA_MODE, &query) && query.value;
+}
+
+/// Which mouse events the program really gets. Not what the mode bits say:
+/// `1002h 1000l` leaves 1002 set and reports nothing. The encoder knows, so ask
+/// it what it would send.
+static const char *mouse_tracking(GhosttyTerminal terminal) {
+  static const struct { GhosttyMouseAction action; bool held; const char *mode; } probes[] = {
+    {GHOSTTY_MOUSE_ACTION_MOTION, false, "\x1b[?1003h"}, {GHOSTTY_MOUSE_ACTION_MOTION, true, "\x1b[?1002h"},
+    {GHOSTTY_MOUSE_ACTION_RELEASE, true, "\x1b[?1000h"}, {GHOSTTY_MOUSE_ACTION_PRESS, true, "\x1b[?9h"}};
+  const char *found = "";
+  GhosttyMouseEncoder encoder = NULL;
+  GhosttyMouseEvent event = NULL;
+  if (!ghostty_mouse_encoder_new(NULL, &encoder) && !ghostty_mouse_event_new(NULL, &event)) {
+    GhosttyMouseEncoderSize size = {.size = sizeof size, .screen_width = 800, .screen_height = 480, .cell_width = 10, .cell_height = 20};
+    ghostty_mouse_encoder_setopt_from_terminal(encoder, terminal);
+    ghostty_mouse_encoder_setopt(encoder, GHOSTTY_MOUSE_ENCODER_OPT_SIZE, &size);
+    ghostty_mouse_event_set_position(event, (GhosttyMousePosition){.x = 15, .y = 25});
+    for (size_t i = 0; i < sizeof probes / sizeof *probes && !*found; i++) {
+      char bytes[64];
+      size_t count = 0;
+      ghostty_mouse_encoder_setopt(encoder, GHOSTTY_MOUSE_ENCODER_OPT_ANY_BUTTON_PRESSED, &probes[i].held);
+      ghostty_mouse_event_set_action(event, probes[i].action);
+      if (probes[i].held) ghostty_mouse_event_set_button(event, GHOSTTY_MOUSE_BUTTON_LEFT);
+      else ghostty_mouse_event_clear_button(event);
+      if (!ghostty_mouse_encoder_encode(encoder, event, bytes, sizeof bytes, &count) && count) found = probes[i].mode;
+    }
+  }
+  ghostty_mouse_event_free(event);
+  ghostty_mouse_encoder_free(encoder);
+  return found;
+}
+
 /// The active screen only: that is all Ghostty's formatter offers.
 static Bytes format(GhosttyTerminal terminal) {
   GhosttyFormatterTerminalOptions options = {
@@ -81,7 +128,11 @@ static Bytes format(GhosttyTerminal terminal) {
   ghostty_formatter_free(formatter);
   // Which screen is up is said by `state_paint`. Synchronized output belongs to
   // the terminal that saw it begin; a new one would freeze waiting for the end.
-  static const char *const not_ours[] = {"\x1b[?2026h", "\x1b[?47h", "\x1b[?1047h", "\x1b[?1049h"};
+  // Mouse tracking and wrapping follow at the end of `state_paint`: the first
+  // needs more than the bits, and unwrapped lines can't be painted without the
+  // second.
+  static const char *const not_ours[] = {"\x1b[?2026h", "\x1b[?47h", "\x1b[?1047h", "\x1b[?1049h",
+                                         "\x1b[?9h", "\x1b[?1000h", "\x1b[?1002h", "\x1b[?1003h", "\x1b[?7l"};
   for (size_t i = 0; i < sizeof not_ours / sizeof *not_ours; i++) drop(&out, not_ours[i]);
   return out;
 }
@@ -116,6 +167,9 @@ Bytes state_paint(State *state) {
   Bytes screen = format(state->terminal);
   append(&out, screen.bytes, screen.count);
   free(screen.bytes);
+  const char *tracking = mouse_tracking(state->terminal);
+  append(&out, tracking, strlen(tracking));
+  if (!mode(state->terminal, 7)) APPEND(&out, "\x1b[?7l");
 
   GhosttyString title = {0};
   ghostty_terminal_get(state->terminal, GHOSTTY_TERMINAL_DATA_TITLE, &title);

@@ -42,7 +42,13 @@ if [ -z "$SKIP_UI" ] && [ "$(git worktree list --porcelain | grep -c '^worktree 
   fi
 fi
 
+# The UI tests drive real projects, so they get a copy of the store. On the real
+# one they would attach to shells that outlived the app, and close them.
+UITEST_STORE_DIR=$(mktemp -d)
+cp "$HOME/Library/Application Support/com.jinto.codespark.dev/store.sqlite3" "$UITEST_STORE_DIR/" 2>/dev/null || true
+
 cleanup_fixture() {
+  rm -rf "$UITEST_STORE_DIR"
   [ -n "$FIXTURE_WORKTREE" ] || return 0
   git worktree remove --force "$FIXTURE_WORKTREE" >/dev/null 2>&1 || true
   git branch -D "$FIXTURE_BRANCH" >/dev/null 2>&1 || true
@@ -57,6 +63,7 @@ xcodebuild -project apps/macos/CodeSpark.xcodeproj \
   -quiet \
   build-for-testing
 
+TEST_RUNNER_UITEST_STORE="$UITEST_STORE_DIR/store.sqlite3" \
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
 xcodebuild -project apps/macos/CodeSpark.xcodeproj \
   -scheme CodeSpark \

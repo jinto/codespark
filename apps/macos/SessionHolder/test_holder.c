@@ -29,6 +29,7 @@ typedef struct { pid_t pid; int fd; char out[1 << 16]; size_t n; } Relay;
 static Relay *start(const char *exe, const char *id, bool attach_only, const char *script) {
   Relay *r = calloc(1, sizeof *r); struct winsize w = {.ws_row = 40, .ws_col = 120};
   r->pid = forkpty(&r->fd, NULL, NULL, &w);
+  if (r->pid < 0) { perror("forkpty"); _exit(1); }   // -1 must never reach kill()
   if (!r->pid) {
     const char *a[10]; int n = 0; a[n++] = "-/not/the/path"; a[n++] = "open"; if (attach_only) a[n++] = "--attach-only"; a[n++] = dir; a[n++] = id;
     if (script) { a[n++] = "--"; a[n++] = "/bin/sh"; a[n++] = "-c"; a[n++] = script; }
@@ -40,9 +41,11 @@ static Relay *start(const char *exe, const char *id, bool attach_only, const cha
 static bool pump(Relay *r) { ssize_t n = read(r->fd, r->out + r->n, sizeof r->out - 1 - r->n); if (n > 0) r->n += (size_t)n; r->out[r->n] = 0; if (r->n > sizeof r->out / 2) { memmove(r->out, r->out + r->n - 1000, 1001); r->n = 1000; } return n > 0; }
 static bool shows(Relay *r, const char *text) { struct pollfd p = {.fd = r->fd, .events = POLLIN}; while (poll(&p, 1, 20) > 0 && pump(r)) if (strstr(r->out, text)) return true; while (pump(r)) if (strstr(r->out, text)) return true; return strstr(r->out, text) != NULL; }
 static void type(Relay *r, const char *text) { (void)!write(r->fd, text, strlen(text)); }
-static bool gone(pid_t pid) { return kill(pid, 0) && errno == ESRCH; }
+// 0 and -1 mean "my group" and "everyone": no pid means stop, not signal.
+static pid_t real(pid_t pid) { if (pid > 1) return pid; printf("FAIL %s: no pid to signal\n", name); _exit(1); }
+static bool gone(pid_t pid) { return kill(real(pid), 0) && errno == ESRCH; }
 static bool reaped(Relay *r) { pump(r); int s; return waitpid(r->pid, &s, WNOHANG) == r->pid; }
-static void drop(Relay *r) { kill(r->pid, SIGKILL); waitpid(r->pid, NULL, 0); close(r->fd); free(r); }
+static void drop(Relay *r) { kill(real(r->pid), SIGKILL); waitpid(r->pid, NULL, 0); close(r->fd); free(r); }
 static const char *path(const char *id) { static char p[128]; snprintf(p, sizeof p, "%s/%s", dir, id); return p; }
 static bool exists(const char *id) { struct stat s; return !lstat(path(id), &s); }
 
@@ -137,14 +140,19 @@ static void test_answers_while_alone(void) {
   r = start(holder, "ask", true, NULL); CHECK(WITHIN(3, shows(r, "1b  5b  3f")), "nobody answered: %s", r->out); end("ask"); drop(r);
 }
 static void test_ends_a_shell_that_ignores_hangup(void) {
-  Relay *r = OPEN("deaf", "trap '' HUP; echo \"pid:$$:\"; while :; do sleep 1; done"); pid_t shell = shell_of("deaf"); int fd = control("deaf"); (void)!write(fd, "E", 1); double t = now(); CHECK(WITHIN(8, !exists("deaf")), "never ends"); CHECK(now() - t > 1 || gone(shell), "no patience"); close(fd); drop(r); kill(shell, SIGKILL);
+  Relay *r = OPEN("deaf", "trap '' HUP; echo \"pid:$$:\"; while :; do sleep 1; done"); CHECK(WITHIN(5, shows(r, "pid:")), "not ready"); pid_t shell = shell_of("deaf"); int fd = control("deaf"); (void)!write(fd, "E", 1); double t = now(); CHECK(WITHIN(8, !exists("deaf")), "never ends"); CHECK(now() - t > 1, "no patience"); CHECK(WITHIN(2, gone(shell)), "left running with nobody to reach it"); close(fd); drop(r);
+}
+static void test_questions_without_end(void) {
+  Relay *r = OPEN("nosy", "stty raw -echo; echo READY; while :; do printf '\\033[c\\033[c\\033[c\\033[c\\033[c\\033[c\\033[c\\033[c'; done"); CHECK(WITHIN(5, shows(r, "READY")), "not ready");
+  struct proc_bsdinfo info = {0}; proc_pidinfo(shell_of("nosy"), PROC_PIDTBSDINFO, 0, &info, sizeof info); drop(r); struct rusage_info_v4 a, b; nap(1); proc_pid_rusage((int)info.pbi_ppid, RUSAGE_INFO_V4, (void *)&a); nap(2.5); proc_pid_rusage((int)info.pbi_ppid, RUSAGE_INFO_V4, (void *)&b);
+  double grew = ((double)b.ri_phys_footprint - (double)a.ri_phys_footprint) / 1048576; CHECK(grew < 8, "%.0f MB more in 2.5s", grew); end("nosy");
 }
 static void test_unwanted(void) { // built with START_SECONDS=2
-  pid_t p = fork(); if (!p) { execl(holder, holder, "hold", dir, "alone", (char *)NULL); _exit(126); } CHECK(WITHIN(5, exists("alone")), "did not start"); int s; CHECK(WITHIN(5, waitpid(p, &s, WNOHANG) == p), "waits forever"); CHECK(!exists("alone"), "socket left");
+  pid_t p = fork(); if (p < 0) _exit(1); if (!p) { execl(holder, holder, "hold", dir, "alone", (char *)NULL); _exit(126); } CHECK(WITHIN(5, exists("alone")), "did not start"); int s; CHECK(WITHIN(5, waitpid(p, &s, WNOHANG) == p), "waits forever"); CHECK(!exists("alone"), "socket left");
 }
 static void test_bad_arguments(void) {
   char wide[80]; snprintf(wide, sizeof wide, "%s-wide", dir); mkdir(wide, 0755); chmod(wide, 0755); const char *bad[][2] = {{dir, "../x"}, {dir, ""}, {dir, "a/b"}, {wide, "ok"}, {"/tmp/a-directory-name-long-enough-that-no-unix-socket-could-ever-be-bound-inside-it-because-of-the-limit-xx", "id"}};
-  for (int i = 0; i < 5; i++) { pid_t p = fork(); if (!p) { int n = open("/dev/null", O_RDWR); dup2(n, 1); dup2(n, 2); execl(holder, holder, "open", bad[i][0], bad[i][1], "--", "/usr/bin/true", (char *)NULL); _exit(126); } int s = 0; bool done = WITHIN(2, waitpid(p, &s, WNOHANG) == p); CHECK(done && WIFEXITED(s) && WEXITSTATUS(s) == 2, "case %d accepted: %d", i, WEXITSTATUS(s)); if (!done) { kill(p, SIGKILL); waitpid(p, NULL, 0); } } rmdir(wide); rmdir(bad[4][0]);
+  for (int i = 0; i < 5; i++) { pid_t p = fork(); if (p < 0) _exit(1); if (!p) { int n = open("/dev/null", O_RDWR); dup2(n, 1); dup2(n, 2); execl(holder, holder, "open", bad[i][0], bad[i][1], "--", "/usr/bin/true", (char *)NULL); _exit(126); } int s = 0; bool done = WITHIN(2, waitpid(p, &s, WNOHANG) == p); CHECK(done && WIFEXITED(s) && WEXITSTATUS(s) == 2, "case %d accepted: %d", i, WEXITSTATUS(s)); if (!done) { kill(p, SIGKILL); waitpid(p, NULL, 0); } } rmdir(wide); rmdir(bad[4][0]);
 }
 static void test_login_shell(void) {
   Relay *r = OPEN("login", NULL); CHECK(WITHIN(10, (type(r, "echo \"L:$0:$SHELL:\"\r"), nap(.3), shows(r, "L:-"))), "not a login shell: %s", r->out); end("login"); drop(r);
@@ -154,7 +162,7 @@ int main(int argc, char **argv) {
   if (argc < 2) return 2; holder = argv[1]; setvbuf(stdout, NULL, _IONBF, 0); signal(SIGPIPE, SIG_IGN);
   struct { const char *n; void (*f)(void); } t[] = {
 #define T(f) {#f, test_##f}
-    T(survives), T(exit), T(exits_at_once), T(background_job), T(many_at_once), T(big_paste), T(paste_into_echo), T(screen_that_does_not_read), T(other_version), T(attach_only), T(environment), T(responsible), T(answers_while_alone), T(ends_a_shell_that_ignores_hangup), T(unwanted), T(bad_arguments), T(login_shell)};
+    T(survives), T(exit), T(exits_at_once), T(background_job), T(many_at_once), T(big_paste), T(paste_into_echo), T(screen_that_does_not_read), T(other_version), T(attach_only), T(environment), T(responsible), T(answers_while_alone), T(ends_a_shell_that_ignores_hangup), T(questions_without_end), T(unwanted), T(bad_arguments), T(login_shell)};
   int count = sizeof t / sizeof *t, total = 0; pid_t pids[64]; double t0 = now();
   for (int i = 0; i < count; i++) if (!(pids[i] = fork())) { // side by side, each in its own directory
     name = t[i].n; snprintf(dir, sizeof dir, "/tmp/cshold.%d.%d", getppid(), i); double s = now(); if (argc < 3 || !strcmp(argv[2], name)) { t[i].f(); if (!failures) printf("ok %s %.1fs\n", name, now() - s); } rmdir(dir); _exit(failures ? 1 : 0); }

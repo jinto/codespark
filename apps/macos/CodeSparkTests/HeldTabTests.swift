@@ -24,6 +24,7 @@ final class HeldTabTests: XCTestCase {
             return {}
         }
         func end(_ id: String) { ended.append(id); runningIDs.remove(id) }
+        func endAll() { runningIDs.sorted().forEach(end) }
         @MainActor func say(_ event: SessionEvent, about id: String) { listeners[id]?(event) }
     }
 
@@ -108,6 +109,28 @@ final class HeldTabTests: XCTestCase {
         XCTAssertEqual(hosts.map(\.initialInputs), [[nil]])
         XCTAssertEqual(model.liveSessions.map(\.id), ["a"])
         XCTAssertTrue(core.startedSessions.isEmpty)
+    }
+
+    func test_a_running_shell_that_cannot_be_shown_is_not_replaced() async {
+        // An ordinary shell under the same id would hide the running one, and
+        // closing it would end that one unseen.
+        holders.runningIDs = ["a"]
+        holders.canStart = false
+        let model = model(live: ["a"])
+        await model.load()
+        XCTAssertTrue(hosts.isEmpty, "\(hosts.map(\.commands))")
+        XCTAssertNotNil(model.loadErrorMessage)
+        XCTAssertTrue(holders.ended.isEmpty)
+    }
+
+    func test_a_holder_that_dies_while_being_attached_to_leaves_its_screen() async {
+        holders.runningIDs = ["a"]
+        let model = model(live: ["a"]) { $0.snapshotsBySessionID["a"] = .fixture(lines: ["old screen"]) }
+        await model.load()
+        holders.runningIDs = []
+        await model.relayDidEnd(sessionID: "a")   // never said "ready"
+        XCTAssertEqual(hosts.count, 2)
+        XCTAssertNotNil(hosts[1].initialInputs[0], "빈 셸이 열렸다")
     }
 
     func test_a_shell_that_died_before_its_project_was_opened_gets_its_screen_back() async {
@@ -279,15 +302,21 @@ final class HeldTabTests: XCTestCase {
     }
 
     func test_restoring_twice_at_once_restores_once() async {
+        // The second starts while the first is still reading a screen, which is
+        // what a second click on Restore does.
         var core: MockProjectCoreClient!
         let model = model(live: ["a"], interrupted: ["b"]) { core = $0 }
         holders.runningIDs = ["a"]
+        var again: Task<Void, Never>?
+        core.onLatestSnapshot = { [weak model] in
+            guard again == nil else { return }
+            again = Task { await model?.restoreInterruptedTabs(projectID: "p") }
+            for _ in 0..<20 { await Task.yield() }
+        }
         await model.load()
-        let before = core.startedSessions.count
-        async let one: Void = model.restoreInterruptedTabs(projectID: "p")
-        async let two: Void = model.restoreInterruptedTabs(projectID: "p")
-        _ = await (one, two)
-        XCTAssertEqual(core.startedSessions.count, before)
+        await again?.value
+        XCTAssertNotNil(again)
+        XCTAssertEqual(core.startedSessions.count, 1)
     }
 
     // MARK: - Is it busy?

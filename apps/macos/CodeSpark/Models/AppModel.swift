@@ -43,11 +43,16 @@ final class AppModel: ObservableObject {
     var relayGrace: TimeInterval = 1
 
     private struct HeldTab {
+        /// Its shell was running before this surface: there is a screen to lose.
+        let isReattached: Bool
         let stopWatching: () -> Void
         private(set) var shellPID: pid_t?
         /// `.exited` or `.lost`, once either has been heard.
         private(set) var hasEnded: SessionEvent?
-        init(stopWatching: @escaping () -> Void) { self.stopWatching = stopWatching }
+        init(isReattached: Bool, stopWatching: @escaping () -> Void) {
+            self.isReattached = isReattached
+            self.stopWatching = stopWatching
+        }
         mutating func hear(_ event: SessionEvent) {
             if case .ready(let pid) = event { shellPID = pid } else { hasEnded = event }
         }
@@ -301,12 +306,19 @@ final class AppModel: ObservableObject {
         heldTabs.removeValue(forKey: id)?.stopWatching()
         if mayHold, isLocal, command == nil, let sessionHolders {
             let isRunning = sessionHolders.isRunning(id)
-            if isRunning || sessionHolders.opensNewTabs,
-               let relay = sessionHolders.command(for: id, attachOnly: isRunning) {
+            let relay = isRunning || sessionHolders.opensNewTabs
+                ? sessionHolders.command(for: id, attachOnly: isRunning) : nil
+            if isRunning, relay == nil {
+                // An ordinary shell here would pass for the one that is running,
+                // and closing it would end that one unseen.
+                loadErrorMessage = "“\(session.title)” is still running, but CodeSpark could not set up what it needs to show it. Free some disk space or reinstall, then restart CodeSpark."
+                return
+            }
+            if let relay {
                 command = relay
                 // Input goes to whatever is running, which is no longer a prompt.
                 if isRunning { initialInput = nil }
-                heldTabs[id] = HeldTab(stopWatching: sessionHolders.watch(id) { [weak self] event in
+                heldTabs[id] = HeldTab(isReattached: isRunning, stopWatching: sessionHolders.watch(id) { [weak self] event in
                     self?.heldTabs[id]?.hear(event)
                 })
             }
@@ -355,11 +367,19 @@ final class AppModel: ObservableObject {
             }
             openHost(for: session)
         } else {
-            let screen = ended.extractRestoreSnapshot().flatMap { RestoredScreenReplay.prepare(snapshot: $0) }
-            // Never answered means it can't be started here; another try would
+            // Gone. What was on screen is in this surface if the shell ever got
+            // to it, and otherwise where the last run saved it.
+            var screen: TerminalSnapshotViewData?
+            if tab.shellPID != nil {
+                screen = ended.extractRestoreSnapshot()
+            } else if tab.isReattached {
+                screen = (try? await core.latestSnapshot(sessionID: id)) ?? nil
+                guard hosts[id] === ended else { return }
+            }
+            // A new tab that never answered can't be held here; another try would
             // fail the same way in front of the user.
-            openHost(for: session, initialInput: tab.shellPID == nil ? nil : screen,
-                     mayHold: tab.shellPID != nil && recent.count < 3)
+            openHost(for: session, initialInput: screen.flatMap { RestoredScreenReplay.prepare(snapshot: $0) },
+                     mayHold: (tab.shellPID != nil || tab.isReattached) && recent.count < 3)
         }
         // `hosts` isn't published, and the view on screen is the dead one.
         objectWillChange.send()
@@ -372,8 +392,7 @@ final class AppModel: ObservableObject {
     /// way: the next launch attaches to a shell or brings back its screen.
     func prepareToQuit() {
         saveAllSessionsForRestore()
-        guard endsSessionsOnQuit, let sessionHolders else { return }
-        sessionHolders.running().forEach(sessionHolders.end)
+        if endsSessionsOnQuit { sessionHolders?.endAll() }
     }
 
     func endStraySessions() {
@@ -490,6 +509,8 @@ final class AppModel: ObservableObject {
                 let detail = try await core.projectDetail(id: id)
                 guard !Task.isCancelled else { return }
                 apply(detail: detail, landingOn: landingWorkspacePath, unlessPickedSince: choices)
+                // Before the tabs open: what goes wrong with one of them must stay up.
+                loadErrorMessage = nil
                 await attachLiveSessions()
                 // SSH projects: show reconnect prompt if no live sessions
                 if detail.transport == "ssh" && liveSessions.isEmpty {
@@ -515,7 +536,6 @@ final class AppModel: ObservableObject {
                    !detail.interruptedSessions.isEmpty {
                     pendingWorkspaceRecoveryProjectID = id
                 }
-                loadErrorMessage = nil
             } catch {
                 guard !Task.isCancelled else { return }
                 clearDetailState()

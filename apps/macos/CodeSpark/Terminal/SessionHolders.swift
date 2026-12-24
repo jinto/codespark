@@ -24,7 +24,11 @@ protocol SessionHolding: AnyObject {
     func command(for id: String, attachOnly: Bool) -> String?
     /// Returns a closure that stops listening.
     func watch(_ id: String, _ listener: @escaping @MainActor (SessionEvent) -> Void) -> () -> Void
+    /// Returns at once; a holder that doesn't answer must not freeze the app.
     func end(_ id: String)
+    /// Ends every shell, and comes back when they have been told — for quitting,
+    /// after which nobody is left to tell them.
+    func endAll()
 }
 
 final class SessionHolders: SessionHolding {
@@ -111,12 +115,22 @@ final class SessionHolders: SessionHolding {
     }
 
     func end(_ id: String) {
-        let path = "\(directory)/\(id)"
+        guard isRunning(id) else { return }
+        DispatchQueue.global(qos: .userInitiated).async { self.askToEnd(id) }
+    }
+
+    func endAll() {
+        let ids = Array(running())
+        // Side by side: each may take the full wait of a holder that is stuck.
+        DispatchQueue.concurrentPerform(iterations: ids.count) { askToEnd(ids[$0]) }
+    }
+
+    private func askToEnd(_ id: String) {
         guard let pid = holder(of: id) else { return }
-        let connection = Self.connect(to: path)
+        let connection = Self.connect(to: "\(directory)/\(id)")
         guard connection >= 0 else {
-            // Another version's holder won't take the request. Without the
-            // process its terminal hangs up, which is the same end.
+            // Another version's holder won't take the request, a stuck one can't.
+            // Without the process its terminal hangs up, which is the same end.
             kill(pid, SIGTERM)
             return
         }
@@ -138,6 +152,9 @@ final class SessionHolders: SessionHolding {
         _ = fcntl(connection, F_SETFD, FD_CLOEXEC)
         var on: Int32 = 1
         setsockopt(connection, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size))
+        // A holder that is alive but stuck accepts and never speaks.
+        var patience = timeval(tv_sec: 1, tv_usec: 0)
+        setsockopt(connection, SOL_SOCKET, SO_RCVTIMEO, &patience, socklen_t(MemoryLayout<timeval>.size))
         let connected = withUnsafePointer(to: &address) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
                 Darwin.connect(connection, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
@@ -147,6 +164,9 @@ final class SessionHolders: SessionHolding {
         var status: UInt8 = 0
         guard connected, Darwin.write(connection, [version, UInt8(ascii: "C")], 2) == 2,
               read(connection, &status, 1) == 1, status == accepted else { close(connection); return -1 }
+        // From here on silence is normal: the shell is just running.
+        patience.tv_sec = 0
+        setsockopt(connection, SOL_SOCKET, SO_RCVTIMEO, &patience, socklen_t(MemoryLayout<timeval>.size))
         return connection
     }
 

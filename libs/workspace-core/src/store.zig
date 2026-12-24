@@ -450,6 +450,10 @@ pub const Store = struct {
         // was never restored. Retiring it first means what remains after this call
         // is exactly the previous run's tabs — otherwise every tab ever abandoned
         // piles back onto the screen at launch.
+        // All of it or none: a crash halfway would leave this run's tabs with two
+        // stamps, and the next launch retires the older half as abandoned.
+        try self.execScript("begin immediate");
+        errdefer self.execScript("rollback") catch {};
         try self.retireStaleInterruptedSessions();
 
         const InterruptedSession = struct {
@@ -515,6 +519,7 @@ pub const Store = struct {
                 std.log.warn("timeline event failed: {}", .{err});
             };
         }
+        try self.execScript("commit");
     }
 
     pub fn projectDetail(self: *Store, allocator: std.mem.Allocator, project_id: []const u8) StoreError!models.ProjectDetail {

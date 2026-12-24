@@ -124,8 +124,10 @@ final class MockProjectCoreClient: ProjectCoreClientProtocol {
         savedRestoreSnapshots.append(sessionID)
     }
 
+    var onLatestSnapshot: @MainActor () async -> Void = {}
     func latestSnapshot(sessionID: String) async throws -> TerminalSnapshotViewData? {
-        snapshotsBySessionID[sessionID]
+        await onLatestSnapshot()
+        return snapshotsBySessionID[sessionID]
     }
 
     func updateSessionTitle(sessionId: String, newTitle: String) async throws { }
