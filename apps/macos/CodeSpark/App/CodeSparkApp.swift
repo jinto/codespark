@@ -98,6 +98,9 @@ struct CodeSparkApp: App {
                 .disabled(model.selection.id == nil)
                 .keyboardShortcut(.newSession)
             }
+            CommandGroup(before: .appTermination) {
+                Button("Quit and End All Sessions…") { quitAndEndSessions() }
+            }
             CommandGroup(replacing: .saveItem) {
                 Button("Close Session") {
                     model.requestCloseFromShortcut()
@@ -166,6 +169,22 @@ struct CodeSparkApp: App {
         }
     }
 
+
+    /// Quit leaves held shells running. This is the way to get their memory back.
+    @MainActor
+    private func quitAndEndSessions() {
+        let count = model.sessionHolders?.running().count ?? 0
+        if count > 0 {
+            let alert = NSAlert()
+            alert.messageText = count == 1 ? "End the running session?" : "End all \(count) running sessions?"
+            alert.informativeText = "Whatever is running in them will stop. Your tabs come back with their last screens."
+            alert.addButton(withTitle: "End and Quit").hasDestructiveAction = true
+            alert.addButton(withTitle: "Cancel")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        model.endsSessionsOnQuit = true
+        NSApp.terminate(nil)
+    }
 
     @MainActor
     private func initializeAndLoad() async {
@@ -391,7 +410,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         // scenePhase alone is not a reliable last word on quit; this one blocks
         // termination until every tab's final screen is on disk.
-        MainActor.assumeIsolated { model?.saveAllSessionsForRestore() }
+        MainActor.assumeIsolated { model?.prepareToQuit() }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

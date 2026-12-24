@@ -40,7 +40,8 @@ final class HeldTabTests: XCTestCase {
         let core = MockProjectCoreClient(
             summaries: [ProjectSummaryViewData(id: "p", name: "p", path: path, transport: transport,
                                                liveSessions: live.count, recentlyClosedSessions: 0,
-                                               hasInterruptedSessions: !interrupted.isEmpty, liveSessionDetails: [])],
+                                               hasInterruptedSessions: !interrupted.isEmpty,
+                                               liveSessionDetails: live.map { SessionSummary(id: $0, title: $0, targetLabel: "local", lastCwd: nil) })],
             details: [ProjectDetailViewData(id: "p", name: "p", path: path, transport: transport,
                                             liveSessions: live.map(tab), interruptedSessions: interrupted.map {
                                                 SessionSummary(id: $0, title: $0, targetLabel: "local", lastCwd: "/tmp/p", workspacePath: "/tmp/p")
@@ -225,6 +226,36 @@ final class HeldTabTests: XCTestCase {
         XCTAssertEqual(holders.ended, ["elsewhere"])
         for _ in 0..<100 where core.closedSessionIDs.isEmpty { await Task.yield(); try? await Task.sleep(nanoseconds: 1_000_000) }
         XCTAssertEqual(core.closedSessionIDs, ["elsewhere"], "행이 live로 남으면 다음 실행에 탭이 돌아온다")
+    }
+
+    func test_quitting_for_good_ends_every_shell_after_saving_its_screen() async throws {
+        holders.runningIDs = ["elsewhere"]
+        let (model, id) = try await heldTab()
+        holders.runningIDs = [id, "elsewhere"]
+        hosts[0].viewport = .fixture(lines: ["$ "])
+        model.endsSessionsOnQuit = true
+        model.prepareToQuit()
+        XCTAssertEqual(Set(holders.ended), [id, "elsewhere"])
+        XCTAssertEqual(hosts[0].restoreReads, 1)
+        // The tabs themselves are not closed: they come back with their screens.
+        XCTAssertEqual(model.liveSessions.map(\.id), [id])
+    }
+
+    func test_an_ordinary_quit_ends_nothing() async throws {
+        let (model, _) = try await heldTab()
+        model.prepareToQuit()
+        XCTAssertTrue(holders.ended.isEmpty)
+    }
+
+    func test_shells_no_tab_belongs_to_are_offered_not_killed() async {
+        holders.runningIDs = ["a", "stray"]
+        let model = model(live: ["a"])
+        await model.load()
+        XCTAssertEqual(model.straySessionIDs, ["stray"])
+        XCTAssertTrue(holders.ended.isEmpty)
+        model.endStraySessions()
+        XCTAssertEqual(holders.ended, ["stray"])
+        XCTAssertTrue(model.straySessionIDs.isEmpty)
     }
 
     // MARK: - Projects with both kinds of tab

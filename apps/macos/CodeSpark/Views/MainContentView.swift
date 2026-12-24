@@ -96,6 +96,14 @@ struct MainContentView: View {
         } message: {
             Text("This location is already the project \u{201C}\(model.duplicateProjectName ?? "")\u{201D}.")
         }
+        .alert("Shells are running without a tab",
+               isPresented: Binding(get: { !model.straySessionIDs.isEmpty },
+                                    set: { if !$0 { model.straySessionIDs = [] } })) {
+            Button("End Them", role: .destructive) { model.endStraySessions() }
+            Button("Leave Running", role: .cancel) { model.straySessionIDs = [] }
+        } message: {
+            Text("\(model.straySessionIDs.count) left from an earlier run. Ending them stops whatever is running in them.")
+        }
         .alert("Close session?", isPresented: $showCloseSessionAlert) {
             Button("Close", role: .destructive) {
                 if let id = model.pendingCloseSessionID {

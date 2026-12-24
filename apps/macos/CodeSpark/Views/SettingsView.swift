@@ -5,6 +5,7 @@ struct SettingsView: View {
     @AppStorage(StorageKeys.terminalFontFamily) private var fontFamily = ""
     @AppStorage(StorageKeys.terminalFontSize) private var fontSize: Double = 0
     @AppStorage(StorageKeys.worktreeRoot) private var worktreeRoot = GitWorktreeService.defaultWorktreeRoot
+    @AppStorage(StorageKeys.keepsShellsRunning) private var keepsShellsRunning = false
     @State private var saved = false
 
     private var displayFamily: String {
@@ -26,6 +27,14 @@ struct SettingsView: View {
                 }
 
                 Text("New worktrees are created as <repo>-<branch>-<id> in this folder. Existing worktrees are not moved.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Section("Sessions") {
+                Toggle("Keep shells running when CodeSpark quits", isOn: $keepsShellsRunning)
+
+                Text("New local tabs go on running while CodeSpark is closed, updating or crashed, and are there when it opens again. They keep using memory: “Quit and End All Sessions” stops them. macOS may ask once more for permissions such as folder access, for “CodeSpark Sessions”. A restart or logging out still ends them.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

@@ -31,6 +31,9 @@ final class AppModel: ObservableObject {
 
     /// Nil when there can be none: tests, or a home folder too deep for a socket.
     let sessionHolders: (any SessionHolding)?
+    /// Shells still running that no tab belongs to — a crash between closing a
+    /// tab and ending its shell. The user decides; something may be running there.
+    @Published var straySessionIDs: Set<String> = []
     /// Tabs whose surface only relays to a holder.
     private var heldTabs: [String: HeldTab] = [:]
     /// Rows that were left live at launch because their shells were running.
@@ -362,6 +365,22 @@ final class AppModel: ObservableObject {
         objectWillChange.send()
     }
 
+    /// Set by "Quit and End All Sessions", acted on once the screens are saved.
+    var endsSessionsOnQuit = false
+
+    /// The last word before the app goes. The tabs stay open in the store either
+    /// way: the next launch attaches to a shell or brings back its screen.
+    func prepareToQuit() {
+        saveAllSessionsForRestore()
+        guard endsSessionsOnQuit, let sessionHolders else { return }
+        sessionHolders.running().forEach(sessionHolders.end)
+    }
+
+    func endStraySessions() {
+        straySessionIDs.forEach { sessionHolders?.end($0) }
+        straySessionIDs = []
+    }
+
     func isHeld(sessionID: String) -> Bool { heldTabs[sessionID] != nil }
 
     /// The shell to judge a tab by. A held tab's surface runs only the relay,
@@ -392,6 +411,8 @@ final class AppModel: ObservableObject {
                 hasReconciledOnLaunch = true
             }
             let projects = try await core.listProjectSummaries()
+            straySessionIDs = (sessionHolders?.running() ?? [])
+                .subtracting(projects.flatMap { $0.liveSessionDetails.map(\.id) })
             self.projects = applySavedProjectOrder(to: projects)
             persistProjectOrder()
 
