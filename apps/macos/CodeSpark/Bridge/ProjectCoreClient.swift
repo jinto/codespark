@@ -21,7 +21,8 @@ protocol ProjectCoreClientProtocol {
     /// Refiles a tab under another workspace — possibly another project's.
     func updateSessionWorkspace(sessionId: String, projectId: String, workspacePath: String) async throws
     func consumeInterruptedSession(sessionId: String) async throws
-    func reconcileInterruptedSessions() async throws
+    /// `running`: sessions whose shells outlived the app. They stay live.
+    func reconcileInterruptedSessions(running: Set<String>) async throws
     func recordCheckpointSnapshot(sessionID: String, snapshot: TerminalSnapshotViewData) async throws
     /// Synchronous so it can complete inside `applicationWillTerminate`.
     func saveSnapshotForRestore(sessionID: String, snapshot: TerminalSnapshotViewData) throws
@@ -355,8 +356,10 @@ final class LiveProjectCoreClient: ProjectCoreClientProtocol {
         guard closeStatus == PROJECT_STATUS_OK else { throw projectError(closeStatus) }
     }
 
-    func reconcileInterruptedSessions() async throws {
-        let status = project_service_reconcile_interrupted_sessions(service)
+    func reconcileInterruptedSessions(running: Set<String>) async throws {
+        let status = Array(running).withCStrings { ids in
+            project_service_reconcile_interrupted_sessions(service, ids, Int32(ids.count))
+        }
         guard status == PROJECT_STATUS_OK else { throw projectError(status) }
     }
 

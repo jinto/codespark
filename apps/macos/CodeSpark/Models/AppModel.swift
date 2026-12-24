@@ -263,7 +263,7 @@ final class AppModel: ObservableObject {
     func load() async {
         do {
             if !hasReconciledOnLaunch {
-                try await core.reconcileInterruptedSessions()
+                try await core.reconcileInterruptedSessions(running: [])
                 hasReconciledOnLaunch = true
             }
             let projects = try await core.listProjectSummaries()
@@ -566,17 +566,13 @@ final class AppModel: ObservableObject {
 
     /// Close all live sessions for a project and switch away if it was selected.
     /// Returns the adjacent project ID for selection after removal.
-    private func teardownProject(id: String) -> String? {
+    private func teardownProject(id: String) async -> String? {
+        // Ask the store whose tabs they are. `liveSessions` belongs to the project
+        // on screen, which on the way from one to another is not the selected one —
+        // and closing somebody else's tab ends whatever was running in it.
+        let known = projects.first(where: { $0.id == id })?.liveSessionDetails.map(\.id) ?? []
+        let sessionIDs = (try? await core.projectDetail(id: id))?.liveSessions.map(\.id) ?? known
         let nextID = adjacentProjectID(excluding: id)
-        // Close sessions belonging to this project (from summary details or current liveSessions)
-        let sessionIDs: [String]
-        if selection.id == id {
-            sessionIDs = liveSessions.map(\.id)
-        } else if let proj = projects.first(where: { $0.id == id }) {
-            sessionIDs = proj.liveSessionDetails.map(\.id)
-        } else {
-            sessionIDs = []
-        }
         for sessionID in sessionIDs {
             closeSession(id: sessionID)
         }
@@ -593,7 +589,7 @@ final class AppModel: ObservableObject {
     }
 
     func deleteProject(id: String) async {
-        let nextID = teardownProject(id: id)
+        let nextID = await teardownProject(id: id)
         removeProjectFromSavedOrder(id: id)
         projectGroups.file(id, in: nil)
         projectGroups.shelved.remove(id)

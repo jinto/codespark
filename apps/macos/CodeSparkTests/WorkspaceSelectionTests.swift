@@ -1508,6 +1508,43 @@ final class WorkspaceSelectionTests: XCTestCase {
         return model
     }
 
+    // MARK: - Deleting a project closes its own tabs
+
+    /// Between the click and the detail, the selection is the project you are
+    /// going to and `liveSessions` are still those of the one you are leaving.
+    @MainActor
+    func test_deleting_a_project_on_the_way_to_it_spares_the_one_you_left() async {
+        func tab(_ id: String) -> SessionViewData {
+            SessionViewData(id: id, title: id, targetLabel: "local", lastCwd: nil, workspacePath: "/tmp/\(id)")
+        }
+        func summary(_ id: String, _ tab: String) -> ProjectSummaryViewData {
+            ProjectSummaryViewData(id: id, name: id, path: "/tmp/\(id)", transport: "local",
+                                   liveSessions: 1, recentlyClosedSessions: 0,
+                                   hasInterruptedSessions: false,
+                                   liveSessionDetails: [SessionSummary(id: tab, title: tab, targetLabel: "local", lastCwd: nil)])
+        }
+        let core = MockProjectCoreClient(
+            summaries: [summary("p1", "a"), summary("p2", "b")],
+            details: [
+                ProjectDetailViewData(id: "p1", name: "p1", path: "/tmp/p1", transport: "local", liveSessions: [tab("a")]),
+                ProjectDetailViewData(id: "p2", name: "p2", path: "/tmp/p2", transport: "local", liveSessions: [tab("b")])
+            ],
+            detailLatencyByID: ["p2": 200_000_000]
+        )
+        let model = AppModel(core: core, terminalFactory: { _ in MockTerminalHost() })
+        await model.load()
+        await model.selectProject(id: "p2")
+        await model.selectProject(id: "p1")
+        XCTAssertEqual(model.liveSessions.map(\.id), ["a"])
+
+        let going = Task { await model.selectProject(id: "p2") }
+        while model.selection.id != "p2" { await Task.yield() }
+        await model.deleteProject(id: "p2")
+
+        XCTAssertEqual(model.closingSessionIDs, ["b"])
+        _ = await going.value
+    }
+
     // MARK: - One directory, one spelling
 
     /// git reports the resolved directory — `/private/tmp/proj`, never

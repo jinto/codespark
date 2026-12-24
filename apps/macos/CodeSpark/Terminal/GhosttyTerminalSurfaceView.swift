@@ -676,7 +676,7 @@ class GhosttyTerminalSurfaceView: NSView, NSTextInputClient {
     }
 }
 
-private extension Array where Element == String {
+extension Array where Element == String {
     func withCStrings<T>(_ body: ([UnsafePointer<Int8>?]) -> T) -> T {
         func recurse(_ index: Int, _ pointers: [UnsafePointer<Int8>?]) -> T {
             guard index < count else { return body(pointers) }

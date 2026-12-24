@@ -540,13 +540,22 @@ pub export fn project_service_update_session_title(
 
 pub export fn project_service_reconcile_interrupted_sessions(
     service: ?*project_service,
+    running_ids: ?[*]const ?[*:0]const u8,
+    running_count: i32,
 ) project_status_t {
     const ptr = service orelse return .PROJECT_STATUS_RECONCILE_INTERRUPTED_FAILED;
 
     ptr.mutex.lock();
     defer ptr.mutex.unlock();
 
-    ptr.store.reconcileInterruptedSessions() catch return .PROJECT_STATUS_RECONCILE_INTERRUPTED_FAILED;
+    var running: std.ArrayList([]const u8) = .empty;
+    defer running.deinit(std.heap.c_allocator);
+    if (running_ids) |ids| if (running_count > 0) for (ids[0..@intCast(running_count)]) |id| {
+        const value = spanOrNull(id) orelse continue;
+        running.append(std.heap.c_allocator, value) catch return .PROJECT_STATUS_RECONCILE_INTERRUPTED_FAILED;
+    };
+
+    ptr.store.reconcileInterruptedSessions(running.items) catch return .PROJECT_STATUS_RECONCILE_INTERRUPTED_FAILED;
     return .PROJECT_STATUS_OK;
 }
 

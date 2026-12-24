@@ -158,7 +158,12 @@ project_status_t project_service_latest_snapshot(
     bool *out_found
 );
 void project_free_snapshot(project_snapshot_t *snapshot);
-project_status_t project_service_reconcile_interrupted_sessions(project_service_t *service);
+/* running_ids: sessions whose shells are still running; their rows stay live. */
+project_status_t project_service_reconcile_interrupted_sessions(
+    project_service_t *service,
+    const char *const *running_ids,
+    int32_t running_count
+);
 project_status_t project_service_list_project_summaries(
     project_service_t *service,
     project_summary_t **out_summaries,

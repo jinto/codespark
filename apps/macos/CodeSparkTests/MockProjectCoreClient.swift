@@ -111,7 +111,7 @@ final class MockProjectCoreClient: ProjectCoreClientProtocol {
         }
     }
 
-    func reconcileInterruptedSessions() async throws { }
+    func reconcileInterruptedSessions(running: Set<String>) async throws { }
 
     func recordCheckpointSnapshot(sessionID: String, snapshot: TerminalSnapshotViewData) async throws { }
 

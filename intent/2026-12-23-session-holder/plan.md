@@ -47,9 +47,9 @@ spec이 따로 떼어 확인한 것을 실제 앱에서 본다. 여기서 막히
   - 사본 폴더의 이름이 곧 cdhash다. 안의 모든 파일을 덮는 값이라 내용 해시를 따로 재지 않는다.
 
 ## D. 스토어
-- [ ] 빨강(zig): live 행 셋 중 둘의 id를 넘기면 둘은 `live`로 남고 하나만 `interrupted`가 된다. 남긴 둘의 프로젝트에는 중단 기록이 생기지 않는다. 빈 목록이면 지금과 같다.
-- [ ] `reconcileInterruptedSessions(alive_ids)`. zig 호출부 10곳, C API와 헤더, Swift 프로토콜, mock, `AppModel`을 한 커밋에서 옮긴다.
-- [ ] 프로젝트 삭제는 닫을 탭을 기존 `projectDetail(id:)`로 읽는다. 빨강: 프로젝트를 바꾸는 중에 새 프로젝트를 지워도 옛 프로젝트의 탭이 닫히지 않는다.
+- [x] 빨강(zig): live 행 셋 중 둘의 id를 넘기면 둘은 `live`로 남고 하나만 `interrupted`가 된다. 남긴 둘의 프로젝트에는 중단 기록이 생기지 않는다. 빈 목록이면 지금과 같다.
+- [x] `reconcileInterruptedSessions(alive_ids)`. zig 호출부 10곳, C API와 헤더, Swift 프로토콜, mock, `AppModel`을 한 커밋에서 옮긴다.
+- [x] 프로젝트 삭제는 닫을 탭을 기존 `projectDetail(id:)`로 읽는다. 빨강: 프로젝트를 바꾸는 중에 새 프로젝트를 지워도 옛 프로젝트의 탭이 닫히지 않는다.
 
 ## E. 앱 연결
 - [ ] `SessionLink`: 제어 연결. 앱에서 소켓을 말하는 곳은 여기 하나다. `shellPID`(Level 1 판정)를 여기서 받은 값으로 바꾼다.

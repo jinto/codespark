@@ -443,7 +443,9 @@ pub const Store = struct {
         } else |_| {}
     }
 
-    pub fn reconcileInterruptedSessions(self: *Store) StoreError!void {
+    /// `running` names the sessions whose shells outlived the app. Their rows stay
+    /// `live`: nothing interrupted them, and the app attaches to them again.
+    pub fn reconcileInterruptedSessions(self: *Store, running: []const []const u8) StoreError!void {
         // Anything still `interrupted` on the way in belongs to an older run that
         // was never restored. Retiring it first means what remains after this call
         // is exactly the previous run's tabs — otherwise every tab ever abandoned
@@ -473,9 +475,13 @@ pub const Store = struct {
             sessions.deinit(std.heap.c_allocator);
         }
 
-        while (try select_stmt.step()) {
+        rows: while (try select_stmt.step()) {
             const session_id = try select_stmt.columnOwnedText(std.heap.c_allocator, 0);
             errdefer std.heap.c_allocator.free(session_id);
+            for (running) |id| if (std.mem.eql(u8, id, session_id)) {
+                std.heap.c_allocator.free(session_id);
+                continue :rows;
+            };
             const project_id = try select_stmt.columnOwnedText(std.heap.c_allocator, 1);
             errdefer std.heap.c_allocator.free(project_id);
 
@@ -485,22 +491,25 @@ pub const Store = struct {
             });
         }
 
-        var update_stmt = try Statement.init(
-            self.db,
-            "update sessions\n" ++
-                " set state = ?1,\n" ++
-                "     close_reason = ?2,\n" ++
-                "     updated_at = ?3\n" ++
-                " where state = ?4",
-        );
-        defer update_stmt.deinit();
-        try update_stmt.bindText(1, models.SessionState.interrupted.asSql());
-        try update_stmt.bindText(2, models.CloseReason.app_crashed.asSql());
-        try update_stmt.bindInt64(3, now());
-        try update_stmt.bindText(4, models.SessionState.live.asSql());
-        try update_stmt.expectDone();
-
+        // One stamp for the whole run: it is the generation number
+        // `retireStaleInterruptedSessions` goes by.
+        const stamp = now();
         for (sessions.items) |item| {
+            var update_stmt = try Statement.init(
+                self.db,
+                "update sessions\n" ++
+                    " set state = ?1,\n" ++
+                    "     close_reason = ?2,\n" ++
+                    "     updated_at = ?3\n" ++
+                    " where id = ?4",
+            );
+            defer update_stmt.deinit();
+            try update_stmt.bindText(1, models.SessionState.interrupted.asSql());
+            try update_stmt.bindText(2, models.CloseReason.app_crashed.asSql());
+            try update_stmt.bindInt64(3, stamp);
+            try update_stmt.bindText(4, item.id);
+            try update_stmt.expectDone();
+
             try self.touchProjectBySession(item.id);
             self.recordTimelineEvent(item.project_id, item.id, .session_interrupted) catch |err| {
                 std.log.warn("timeline event failed: {}", .{err});

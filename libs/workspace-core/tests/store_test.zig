@@ -318,7 +318,7 @@ test "unfinalized live sessions are marked interrupted on next launch" {
         .grid = .{ .cols = 80, .rows = 24, .lines = &.{ "cargo test", "waiting" } },
     });
 
-    try store.reconcileInterruptedSessions();
+    try store.reconcileInterruptedSessions(&.{});
 
     const summaries = try store.listProjectSummaries(std.testing.allocator);
     defer freeProjectSummaries(summaries);
@@ -676,7 +676,7 @@ test "tracked cwd survives into the interrupted session that restore reads" {
 
     try store.updateSessionCwd(session_id, "/Users/me/projects/codespark");
     // App goes away without finalizing; next launch reconciles the live row.
-    try store.reconcileInterruptedSessions();
+    try store.reconcileInterruptedSessions(&.{});
 
     var detail = try store.projectDetail(std.testing.allocator, project_id);
     defer detail.deinit(std.testing.allocator);
@@ -874,7 +874,7 @@ test "restoring an interrupted session consumes it so relaunching does not dupli
     defer std.testing.allocator.free(original);
 
     // Quit: the row stays live and next launch reconciles it to interrupted.
-    try store.reconcileInterruptedSessions();
+    try store.reconcileInterruptedSessions(&.{});
 
     // Restore hands the tab off to a fresh session; the old row must not linger,
     // or the following launch restores it again on top of the new one.
@@ -895,7 +895,7 @@ test "restoring an interrupted session consumes it so relaunching does not dupli
     try std.testing.expectEqual(@as(usize, 1), detail.live_sessions.len);
 
     // Second launch: exactly one tab comes back, not two.
-    try store.reconcileInterruptedSessions();
+    try store.reconcileInterruptedSessions(&.{});
     var next = try store.projectDetail(std.testing.allocator, project_id);
     defer next.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), next.interrupted_sessions.len);
@@ -917,7 +917,7 @@ test "reconcile retires interrupted rows the user never restored" {
         .initial_cwd = "/tmp",
     });
     defer std.testing.allocator.free(stale);
-    try store.reconcileInterruptedSessions();
+    try store.reconcileInterruptedSessions(&.{});
 
     // Run 2 opens one tab and quits.
     const recent = try store.startSession(std.testing.allocator, .{
@@ -934,7 +934,7 @@ test "reconcile retires interrupted rows the user never restored" {
     // there" look identical in the data, and the second is a tab the user still
     // wants — so a generation is kept one launch longer rather than deleted on a
     // guess. See `retireStaleInterruptedSessions`.
-    try store.reconcileInterruptedSessions();
+    try store.reconcileInterruptedSessions(&.{});
     {
         var detail = try store.projectDetail(std.testing.allocator, project_id);
         defer detail.deinit(std.testing.allocator);
@@ -943,7 +943,7 @@ test "reconcile retires interrupted rows the user never restored" {
 
     // Run 4 drops it. That is the whole point of the retire: the pileup stays
     // bounded at two generations instead of the store's entire history.
-    try store.reconcileInterruptedSessions();
+    try store.reconcileInterruptedSessions(&.{});
 
     var detail = try store.projectDetail(std.testing.allocator, project_id);
     defer detail.deinit(std.testing.allocator);
@@ -1029,7 +1029,7 @@ test "restore reads interrupted tabs left to right" {
         const id = try openTab(&store, project_id, title);
         std.testing.allocator.free(id);
     }
-    try store.reconcileInterruptedSessions();
+    try store.reconcileInterruptedSessions(&.{});
 
     var detail = try store.projectDetail(std.testing.allocator, project_id);
     defer detail.deinit(std.testing.allocator);
@@ -1291,14 +1291,57 @@ test "a crash mid-restore keeps the tabs that had not come back yet" {
     defer for (opened) |id| std.testing.allocator.free(id);
 
     // Launch 2 reconciles both tabs, restores the first, and dies.
-    try store.reconcileInterruptedSessions();
+    try store.reconcileInterruptedSessions(&.{});
     try store.consumeInterruptedSession(opened[0]);
 
     // Launch 3 must still be able to bring the second one back.
-    try store.reconcileInterruptedSessions();
+    try store.reconcileInterruptedSessions(&.{});
 
     var detail = try store.projectDetail(std.testing.allocator, project_id);
     defer detail.deinit(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), detail.interrupted_sessions.len);
     try std.testing.expectEqualStrings("Second", detail.interrupted_sessions[0].title);
+}
+
+test "reconcile leaves alone the tabs whose shells are still running" {
+    const path = try uniqueDbPath("still-running");
+    defer std.testing.allocator.free(path);
+    defer std.Io.Dir.cwd().deleteFile(std.testing.io, path) catch {};
+    var store = try core.Store.open(path);
+    defer store.deinit();
+    const a = std.testing.allocator;
+    const quiet = try store.createProject(a, "quiet", "", .local);
+    defer a.free(quiet);
+    const mixed = try store.createProject(a, "mixed", "", .local);
+    defer a.free(mixed);
+
+    var ids: [3][]const u8 = undefined;
+    for ([_][]const u8{ quiet, mixed, mixed }, 0..) |project, i| {
+        ids[i] = try store.startSession(a, .{
+            .project_id = project,
+            .transport = .local,
+            .target_label = "local",
+            .title = "Terminal",
+            .shell = "zsh",
+            .initial_cwd = "/tmp",
+        });
+    }
+    defer for (ids) |id| a.free(id);
+
+    // An id nobody knows is a shell without a row, not an error.
+    try store.reconcileInterruptedSessions(&.{ ids[0], ids[1], "no-such-session" });
+
+    var q = try store.projectDetail(a, quiet);
+    defer q.deinit(a);
+    try std.testing.expectEqual(@as(usize, 1), q.live_sessions.len);
+    try std.testing.expectEqual(@as(usize, 0), q.interrupted_sessions.len);
+    var m = try store.projectDetail(a, mixed);
+    defer m.deinit(a);
+    try std.testing.expectEqual(@as(usize, 1), m.live_sessions.len);
+    try std.testing.expectEqualStrings(ids[1], m.live_sessions[0].id);
+    try std.testing.expectEqual(@as(usize, 1), m.interrupted_sessions.len);
+    try std.testing.expectEqualStrings(ids[2], m.interrupted_sessions[0].id);
+
+    // Nothing happened to a tab that never stopped, and its history says so.
+    try std.testing.expectEqual(@as(i64, 1), try rawCount(path, "select count(*) from timeline_events where event_type = 'session_interrupted'"));
 }
