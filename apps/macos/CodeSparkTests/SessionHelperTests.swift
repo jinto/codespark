@@ -73,4 +73,15 @@ final class SessionHelperTests: XCTestCase {
         let deep = URL(fileURLWithPath: "/Users/" + String(repeating: "x", count: 60))
         XCTAssertNil(SessionHelper.socketDirectory(forStore: "/a/store.sqlite3", home: deep))
     }
+
+    func test_shells_are_kept_unless_the_user_turned_it_off() throws {
+        let suite = "SessionHelperTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let holders = try XCTUnwrap(SessionHolders(store: "/tmp/\(suite).sqlite3", defaults: defaults) { nil })
+
+        XCTAssertTrue(holders.opensNewTabs)
+        defaults.set(false, forKey: StorageKeys.keepsShellsRunning)
+        XCTAssertFalse(holders.opensNewTabs)
+    }
 }

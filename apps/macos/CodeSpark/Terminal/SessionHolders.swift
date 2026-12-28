@@ -45,6 +45,9 @@ final class SessionHolders: SessionHolding {
         self.directory = directory
         self.defaults = defaults
         self.helper = helper
+        // Registered, not `?? true` at the read: `-keepsShellsRunning NO` on the
+        // command line arrives as a string, which only `bool(forKey:)` understands.
+        defaults.register(defaults: [StorageKeys.keepsShellsRunning: true])
         removeLeftovers()
     }
 

@@ -19,6 +19,8 @@ final class CodeSparkUITests: XCTestCase {
         app.launchEnvironment["CODESPARK_STORE_PATH"] = try XCTUnwrap(
             ProcessInfo.processInfo.environment["UITEST_STORE"],
             "set TEST_RUNNER_UITEST_STORE to a copy of the dev store, as .githooks/pre-push does")
+        // The store is thrown away afterwards; shells kept for it would stay for good.
+        app.launchArguments += ["-keepsShellsRunning", "NO"]
         app.launch()
     }
 

@@ -5,7 +5,7 @@ struct SettingsView: View {
     @AppStorage(StorageKeys.terminalFontFamily) private var fontFamily = ""
     @AppStorage(StorageKeys.terminalFontSize) private var fontSize: Double = 0
     @AppStorage(StorageKeys.worktreeRoot) private var worktreeRoot = GitWorktreeService.defaultWorktreeRoot
-    @AppStorage(StorageKeys.keepsShellsRunning) private var keepsShellsRunning = false
+    @AppStorage(StorageKeys.keepsShellsRunning) private var keepsShellsRunning = true
     @State private var saved = false
 
     private var displayFamily: String {

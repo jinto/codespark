@@ -98,11 +98,11 @@ def relays(title):
     return [int(l.split()[0]) for l in lines if f"{SOCKETS} {row(title)[0]}" in l and " open " in l and "login" not in l and "bash" not in l]
 
 
-def launch(bundle=APP, setting="YES"):
+def launch(bundle=APP, setting=None):   # None: what someone who never opened Settings gets
     global app
     environment = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "GHOSTTY", "TERM", "XDG_DATA"))}
     environment |= {"CODESPARK_STORE_PATH": STORE, "ZDOTDIR": f"{ROOT}/zsh"}
-    app = subprocess.Popen([f"{bundle}/Contents/MacOS/CodeSpark", "-keepsShellsRunning", setting, "-hasCompletedOnboarding", "YES"],
+    app = subprocess.Popen([f"{bundle}/Contents/MacOS/CodeSpark", "-hasCompletedOnboarding", "YES"] + (["-keepsShellsRunning", setting] if setting else []),
                            env=environment, stdout=subprocess.DEVNULL, stderr=open(f"{ROOT}/app.log", "a"))
 
 

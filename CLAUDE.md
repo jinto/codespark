@@ -366,7 +366,7 @@ libghostty는 `resources_dir`이 있으면 **무조건** `TERM=xterm-ghostty`를
 
 ## Session Holder (앱을 꺼도 셸은 산다)
 
-설정 "Keep shells running when CodeSpark quits"(`keepsShellsRunning`, 기본 꺼짐)를 켜면 새 로컬 탭의 셸을 앱 밖의 프로세스가 쥔다: `앱(libghostty) ↔ 중계(open) ↔ unix socket ↔ holder(hold) ↔ pty ↔ 셸`. 탭 하나에 holder 하나. 설계와 실측은 `intent/2026-12-23-session-holder/`.
+설정 "Keep shells running when CodeSpark quits"(`keepsShellsRunning`, 기본 켜짐)가 켜져 있으면 새 로컬 탭의 셸을 앱 밖의 프로세스가 쥔다: `앱(libghostty) ↔ 중계(open) ↔ unix socket ↔ holder(hold) ↔ pty ↔ 셸`. 탭 하나에 holder 하나. 설계와 실측은 `intent/2026-12-23-session-holder/`.
 
 - **표면은 중계만 실행한다.** libghostty 임베디드에는 외부 pty를 넘기는 길이 없다(`exec` 백엔드뿐). 그래서 앱이 보는 자식은 셸이 아니라 중계이고, Level 1 판정은 holder가 알려 준 pid로 한다(`AppModel.shellPID(of:)`).
 - **화면 상태는 `libghostty-vt`가 기억한다 — 해석기를 직접 만들지 말 것.** 손으로 짠 모드 추적과 재생 필터는 리뷰 두 번에 구멍이 여섯 개 나왔다. 전부 "Ghostty와 다르게 읽는다"였고, 결과는 틀린 화면이나 **프로그램에 타이핑되는 질의 답**이다.
