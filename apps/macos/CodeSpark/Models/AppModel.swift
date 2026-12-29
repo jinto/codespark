@@ -31,11 +31,15 @@ final class AppModel: ObservableObject {
 
     /// Nil when there can be none: tests, or a home folder too deep for a socket.
     let sessionHolders: (any SessionHolding)?
+    /// The same for shells on servers.
+    let remoteSessions: (any RemoteSessionHolding)?
     /// Shells still running that no tab belongs to — a crash between closing a
     /// tab and ending its shell. The user decides; something may be running there.
     @Published var straySessionIDs: Set<String> = []
     /// Tabs whose surface only relays to a holder.
     private var heldTabs: [String: HeldTab] = [:]
+    /// Tabs whose surface relays to a holder on a server.
+    private var remoteTabs: Set<String> = []
     /// Rows that were left live at launch because their shells were running.
     private var reattachedIDs: Set<String> = []
     private var relayFailures: [String: [Date]] = [:]
@@ -240,10 +244,12 @@ final class AppModel: ObservableObject {
         core: ProjectCoreClientProtocol,
         terminalFactory: @escaping (SessionViewData) -> any TerminalHostProtocol = { _ in NoOpTerminalHost() },
         defaults: UserDefaults = .standard,
-        sessionHolders: (any SessionHolding)? = nil
+        sessionHolders: (any SessionHolding)? = nil,
+        remoteSessions: (any RemoteSessionHolding)? = nil
     ) {
         self.core = core
         self.sessionHolders = sessionHolders
+        self.remoteSessions = remoteSessions
         self.terminalFactory = terminalFactory
         self.defaults = defaults
         if let data = defaults.data(forKey: StorageKeys.projectGroups),
@@ -257,6 +263,17 @@ final class AppModel: ObservableObject {
         guard let project = selection.detail else { return }
         // SSH projects: reattach existing sessions if any, otherwise show reconnect prompt
         if project.transport == "ssh" {
+            let kept = remoteSessions?.running() ?? []
+            for session in project.liveSessions where hosts[session.id] == nil && kept.contains(session.id) {
+                // Shown only if the server turns out not to have the shell any more.
+                let screen = (try? await core.latestSnapshot(sessionID: session.id)) ?? nil
+                guard !Task.isCancelled else { return }
+                guard hosts[session.id] == nil else { continue }
+                if !allSessions.contains(where: { $0.id == session.id }) {
+                    allSessions.append(session)
+                }
+                reattachRemotely(session, replaying: screen)
+            }
             let existingSSH = project.liveSessions.filter { hosts[$0.id] != nil }
             if !existingSSH.isEmpty {
                 liveSessions = existingSSH
@@ -297,12 +314,14 @@ final class AppModel: ObservableObject {
         command: String? = nil,
         initialInput: String? = nil,
         sshInfo: SSHConnectionInfo? = nil,
-        mayHold: Bool = true
+        mayHold: Bool = true,
+        isRemote: Bool = false
     ) {
         var command = command
         var initialInput = initialInput
         let id = session.id
         heldTabs.removeValue(forKey: id)?.stopWatching()
+        if isRemote { remoteTabs.insert(id) } else { remoteTabs.remove(id) }
         if mayHold, command == nil, let sessionHolders {
             let isRunning = sessionHolders.isRunning(id)
             let relay = isRunning || sessionHolders.opensNewTabs
@@ -331,6 +350,54 @@ final class AppModel: ObservableObject {
         #endif
         host.attach(sessionID: id, command: command, initialInput: initialInput)
         hosts[id] = host
+    }
+
+    /// A tab whose shell is on a server and should still be running there.
+    private func reattachRemotely(_ session: SessionViewData, replaying screen: TerminalSnapshotViewData?) {
+        guard let (command, info) = remoteSessions?.reattach(session.id, in: session.lastCwd, replaying: screen) else {
+            loadErrorMessage = "“\(session.title)” is still running on its server, but CodeSpark could not set up what it needs to show it. Free some disk space or reinstall, then restart CodeSpark."
+            return
+        }
+        openHost(for: session, command: command, sshInfo: info, mayHold: false, isRemote: true)
+    }
+
+    /// The same as `relayDidEnd` for a shell on a server. The relay itself connects
+    /// again and says what went wrong, so it only ends when there is nothing left
+    /// to show — or when it was killed.
+    private func remoteRelayDidEnd(sessionID id: String, as ending: RemoteEnding?) {
+        guard let ended = hosts[id], let session = allSessions.first(where: { $0.id == id }) else { return }
+        guard ending == nil else {
+            terminalHostDidClose(
+                sessionID: id,
+                snapshot: ended.extractSnapshot() ?? TerminalSnapshotViewData(cols: 0, rows: 0, lines: []),
+                closeReason: .processExited
+            )
+            return
+        }
+        let recent = (relayFailures[id] ?? []).filter { $0.timeIntervalSinceNow > -60 }
+        relayFailures[id] = recent + [Date()]
+        guard recent.count < 3 else {
+            loadErrorMessage = "“\(session.title)” is still running on its server, but its screen can't be reached. Restart CodeSpark to try again."
+            return
+        }
+        reattachRemotely(session, replaying: ended.extractRestoreSnapshot())
+        objectWillChange.send()
+    }
+
+    /// Whether the exit of the process on a tab's surface is ours to deal with.
+    /// False leaves Ghostty to say "Process exited", which is where an ordinary
+    /// ssh tab shows why it ended.
+    func surfaceProcessDidExit(sessionID id: String) -> Bool {
+        if remoteTabs.contains(id) {
+            let ending = remoteSessions?.takeEnding(of: id)
+            if ending == .plain { remoteTabs.remove(id); return false }
+            // Not from inside Ghostty's callback: this may free the surface.
+            Task { remoteRelayDidEnd(sessionID: id, as: ending) }
+            return true
+        }
+        guard heldTabs[id] != nil else { return false }
+        Task { await relayDidEnd(sessionID: id) }
+        return true
     }
 
     /// The process a held tab's surface was running is gone. Why decides what the
@@ -392,19 +459,21 @@ final class AppModel: ObservableObject {
     func prepareToQuit() {
         saveAllSessionsForRestore()
         sessionHolders?.finish(endingAll: endsSessionsOnQuit)
+        remoteSessions?.finish(endingAll: endsSessionsOnQuit)
     }
 
     func endStraySessions() {
-        straySessionIDs.forEach { sessionHolders?.end($0) }
+        straySessionIDs.forEach { sessionHolders?.end($0); remoteSessions?.end($0) }
         straySessionIDs = []
     }
 
-    func isHeld(sessionID: String) -> Bool { heldTabs[sessionID] != nil }
+    func isHeld(sessionID: String) -> Bool { heldTabs[sessionID] != nil || remoteTabs.contains(sessionID) }
 
     /// The shell to judge a tab by. A held tab's surface runs only the relay,
     /// which never has children and would read as idle for good.
     func shellPID(of sessionID: String) -> pid_t? {
         if let tab = heldTabs[sessionID] { return tab.shellPID }
+        if remoteTabs.contains(sessionID) { return nil }   // it always has a child: ssh
         return hosts[sessionID]?.shellPID
     }
 
@@ -424,12 +493,15 @@ final class AppModel: ObservableObject {
     func load() async {
         do {
             if !hasReconciledOnLaunch {
-                reattachedIDs = sessionHolders?.running() ?? []
+                let over = remoteSessions?.settleLastRun() ?? []
+                reattachedIDs = (sessionHolders?.running() ?? []).union(remoteSessions?.running() ?? [])
                 try await core.reconcileInterruptedSessions(running: reattachedIDs)
+                for id in over { try? await core.consumeInterruptedSession(sessionId: id) }
+                remoteSessions?.deliverEnds()
                 hasReconciledOnLaunch = true
             }
             let projects = try await core.listProjectSummaries()
-            straySessionIDs = (sessionHolders?.running() ?? [])
+            straySessionIDs = (sessionHolders?.running() ?? []).union(remoteSessions?.running() ?? [])
                 .subtracting(projects.flatMap { $0.liveSessionDetails.map(\.id) })
             self.projects = applySavedProjectOrder(to: projects)
             persistProjectOrder()
@@ -925,7 +997,9 @@ final class AppModel: ObservableObject {
         workspacePath: String,
         command: String? = nil,
         initialInput: String? = nil,
-        sshInfo: SSHConnectionInfo? = nil
+        sshInfo: SSHConnectionInfo? = nil,
+        keptOn machine: RemoteMachine? = nil,
+        replaying screen: TerminalSnapshotViewData? = nil
     ) async throws -> String {
         let sessionID = try await core.startSession(
             projectId: projectID,
@@ -943,7 +1017,11 @@ final class AppModel: ObservableObject {
             lastCwd: cwd,
             workspacePath: workspacePath
         )
-        openHost(for: session, command: command, initialInput: initialInput, sshInfo: sshInfo, mayHold: transport == "local")
+        if let machine, let sshInfo, let relay = remoteSessions?.open(sessionID, on: sshInfo, machine: machine, replaying: screen) {
+            openHost(for: session, command: relay, sshInfo: sshInfo, mayHold: false, isRemote: true)
+        } else {
+            openHost(for: session, command: command, initialInput: initialInput, sshInfo: sshInfo, mayHold: transport == "local")
+        }
         if !allSessions.contains(where: { $0.id == sessionID }) {
             allSessions.append(session)
         }
@@ -1002,6 +1080,7 @@ final class AppModel: ObservableObject {
             // the shell has to land.
             let remoteCwd = WorkspaceAddress(workspacePath).remote?.remotePath
             if let remoteCwd { info.remotePath = remoteCwd }
+            let machine = await remoteSessions?.prepare(info, mayAsk: true)
             do {
                 // `cwd` is a *remote* path on purpose — see the note in
                 // `restoreInterruptedTabs`. It is also what the store files as
@@ -1015,7 +1094,8 @@ final class AppModel: ObservableObject {
                     cwd: remoteCwd,
                     workspacePath: workspacePath,
                     command: info.sshCommand(installingTerminfo: RemoteTerminfo.bundledSourceBase64),
-                    sshInfo: info
+                    sshInfo: info,
+                    keptOn: machine
                 )
                 guard selection.id == projectID else { return }
                 // Regroup before selecting: `activeWorkspacePath`'s observer
@@ -1107,6 +1187,7 @@ final class AppModel: ObservableObject {
                     // the remote side is positioned by `info.remotePath` anyway.
                     // The real fix is to stop conflating "where the surface
                     // starts" with "where the tab is", at the Ghostty boundary.
+                    let machine = await remoteSessions?.prepare(info, mayAsk: false)
                     sessionID = try await startAndAttachSession(
                         projectID: projectID,
                         transport: "ssh",
@@ -1119,7 +1200,9 @@ final class AppModel: ObservableObject {
                             replaying: snapshot.flatMap { RestoredScreenReplay.inlineCommand(for: $0) },
                             installingTerminfo: RemoteTerminfo.bundledSourceBase64
                         ),
-                        sshInfo: info
+                        sshInfo: info,
+                        keptOn: machine,
+                        replaying: snapshot
                     )
                 } else {
                     sessionID = try await startAndAttachSession(
@@ -1337,7 +1420,7 @@ final class AppModel: ObservableObject {
         guard let host = hosts[id] else {
             // No terminal, because its project was never opened in this run — but
             // its shell is running, and closing the tab is what ends it.
-            if sessionHolders?.isRunning(id) == true {
+            if sessionHolders?.isRunning(id) == true || remoteSessions?.running().contains(id) == true {
                 terminalHostDidClose(sessionID: id, snapshot: TerminalSnapshotViewData(cols: 0, rows: 0, lines: []), closeReason: .userClosed)
             }
             return
@@ -1633,15 +1716,11 @@ final class AppModel: ObservableObject {
         surfaceAskedToClose(sessionID: sessionID)
     }
 
-    /// Whether the exit was a held tab's relay, and so ours to deal with. False
-    /// leaves Ghostty to say "Process exited", which is where an ssh tab shows
-    /// why it could not connect.
     func handleSurfaceChildExited(_ surface: UnsafeMutableRawPointer) -> Bool {
         guard let (sessionID, _) = hosts.first(where: { _, host in
             (host.surfaceNSView as? GhosttyTerminalSurfaceView)?.surface == surface
-        }), isHeld(sessionID: sessionID) else { return false }
-        Task { await relayDidEnd(sessionID: sessionID) }
-        return true
+        }) else { return false }
+        return surfaceProcessDidExit(sessionID: sessionID)
     }
     #endif
 
@@ -1737,9 +1816,10 @@ extension AppModel: TerminalHostDelegate {
         allSessions.removeAll { $0.id == sessionID }
         hosts.removeValue(forKey: sessionID)
         heldTabs.removeValue(forKey: sessionID)?.stopWatching()
+        remoteTabs.remove(sessionID)
         relayFailures.removeValue(forKey: sessionID)
         // Closing a tab ends its shell; quitting the app never comes through here.
-        if closeReason == .userClosed { sessionHolders?.end(sessionID) }
+        if closeReason == .userClosed { sessionHolders?.end(sessionID); remoteSessions?.end(sessionID) }
         closingSessionIDs.remove(sessionID)
         debounceTasks[sessionID]?.cancel()
         debounceTasks.removeValue(forKey: sessionID)

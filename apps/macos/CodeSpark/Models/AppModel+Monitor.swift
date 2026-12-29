@@ -34,6 +34,7 @@ extension AppModel {
             .sink { [weak self] _ in
                 self?.refreshGitBranches()
                 self?.refreshGitWorktrees()
+                self?.remoteSessions?.deliverEnds()
             }
     }
 

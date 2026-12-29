@@ -92,6 +92,15 @@ enum RestoredScreenReplay {
         return command(forPayloadAt: path)
     }
 
+    /// The payload in a file of its own, for `codespark-sessions remote`, which
+    /// removes it. It is painted straight onto a screen: no tty turns `\n` into `\r\n`.
+    static func file(for snapshot: TerminalSnapshotViewData, directory: String = NSTemporaryDirectory()) -> String? {
+        let text = payload(for: snapshot).replacingOccurrences(of: "\n", with: "\r\n")
+        guard !text.isEmpty else { return nil }
+        let path = (directory as NSString).appendingPathComponent("codespark-restore-\(UUID().uuidString.prefix(8))")
+        return FileManager.default.createFile(atPath: path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o600]) ? path : nil
+    }
+
     private static func trimmingTrailingBlanks(_ lines: [String]) -> [String] {
         var result = lines
         while let last = result.last, last.trimmingCharacters(in: .whitespaces).isEmpty {

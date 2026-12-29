@@ -29,14 +29,21 @@ struct CodeSparkApp: App {
                 TerminalHostFactory(loadGhosttyApp: { nil }).makeHost(for: session)
                 #endif
             },
-            sessionHolders: SessionHolders(store: ProjectCoreClient.storePath) {
-                SessionHelper.installed(under: FileManager.default
-                    .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-                    .appendingPathComponent(Bundle.main.bundleIdentifier ?? "CodeSpark")
-                    .appendingPathComponent("holder"))
-            }
+            sessionHolders: SessionHolders(store: ProjectCoreClient.storePath) { Self.sessionHelper },
+            remoteSessions: RemoteSessions(
+                store: ProjectCoreClient.storePath,
+                holder: RemoteHolder(
+                    ssh: UserDefaults.standard.string(forKey: StorageKeys.sshExecutable) ?? "/usr/bin/ssh",
+                    macHelper: { Self.sessionHelper }),
+                helper: { Self.sessionHelper })
         ))
     }
+
+    /// Checking its signature reads the whole bundle; once a launch is enough.
+    private static let sessionHelper = SessionHelper.installed(under: FileManager.default
+        .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "CodeSpark")
+        .appendingPathComponent("holder"))
 
     var body: some Scene {
         WindowGroup {
@@ -173,7 +180,7 @@ struct CodeSparkApp: App {
     /// Quit leaves held shells running. This is the way to get their memory back.
     @MainActor
     private func quitAndEndSessions() {
-        let count = model.sessionHolders?.running().count ?? 0
+        let count = (model.sessionHolders?.running().count ?? 0) + (model.remoteSessions?.running().count ?? 0)
         if count > 0 {
             let alert = NSAlert()
             alert.messageText = count == 1 ? "End the running session?" : "End all \(count) running sessions?"

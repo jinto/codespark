@@ -40,6 +40,7 @@
 		D7E1A2B3C4D50025E5F600001025 /* Subprocess.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E1A2B3C4D50024E5F600001024 /* Subprocess.swift */; };
 		D7E1A2B3C4D50023E5F600001023 /* RemoteShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E1A2B3C4D50022E5F600001022 /* RemoteShell.swift */; };
 		54C282A2E8534B25B7E10068 /* RemoteHolder.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD8948C1ED7E492F8FF2E56D /* RemoteHolder.swift */; };
+		CE750E892A5D4E4BA136C727 /* RemoteSessions.swift in Sources */ = {isa = PBXBuildFile; fileRef = 64CED4149AB745E380AAF7DE /* RemoteSessions.swift */; };
 		D7E1A2B3C4D50021E5F600001021 /* AgentSessionDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E1A2B3C4D50020E5F600001020 /* AgentSessionDiscovery.swift */; };
 		4A72F1CFFEF80585ED500C3F /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E2E88E37B7F37CF55D219D6B /* SettingsView.swift */; };
 		4E5838C30942E3A4EAC8B3B2 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 17158E6BF62F75313B1E9B2F /* Metal.framework */; };
@@ -86,6 +87,7 @@
 		D7E1A2B3C4D50027E5F600001027 /* SubprocessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7E1A2B3C4D50026E5F600001026 /* SubprocessTests.swift */; };
 		A1B2C3D40000000000000001 /* RemoteWorktreeScanTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D40000000000000002 /* RemoteWorktreeScanTests.swift */; };
 		C09996D538F44D3F9E0E6737 /* RemoteHolderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA697E65CB634662A4D4DCC5 /* RemoteHolderTests.swift */; };
+		189DDCFA7D4540FDB6DCD574 /* RemoteSessionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B00354848DBB4341BBE82DDC /* RemoteSessionsTests.swift */; };
 		450EF5449C0B78E86452B863 /* SSHIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A71737260CC3DB87A2B26220 /* SSHIntegrationTests.swift */; };
 		93FAA0C0CD93FC076C934EB3 /* ClipboardImageHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = 257D067859E4ABC83E423AF3 /* ClipboardImageHandler.swift */; };
 		9F862F9EEFF5775836F6DA22 /* ClipboardImageHandlerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82CF9045C1A9AED8862C73FD /* ClipboardImageHandlerTests.swift */; };
@@ -138,6 +140,7 @@
 		D7E1A2B3C4D50024E5F600001024 /* Subprocess.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Subprocess.swift; sourceTree = "<group>"; };
 		D7E1A2B3C4D50022E5F600001022 /* RemoteShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteShell.swift; sourceTree = "<group>"; };
 		CD8948C1ED7E492F8FF2E56D /* RemoteHolder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteHolder.swift; sourceTree = "<group>"; };
+		64CED4149AB745E380AAF7DE /* RemoteSessions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSessions.swift; sourceTree = "<group>"; };
 		D7E1A2B3C4D50020E5F600001020 /* AgentSessionDiscovery.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentSessionDiscovery.swift; sourceTree = "<group>"; };
 		66BAAF4E673EE8BBBAA95CF7 /* Carbon.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Carbon.framework; path = System/Library/Frameworks/Carbon.framework; sourceTree = SDKROOT; };
 		68D431120939D317364A97A9 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
@@ -194,6 +197,7 @@
 		D7E1A2B3C4D50026E5F600001026 /* SubprocessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SubprocessTests.swift; sourceTree = "<group>"; };
 		A1B2C3D40000000000000002 /* RemoteWorktreeScanTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteWorktreeScanTests.swift; sourceTree = "<group>"; };
 		AA697E65CB634662A4D4DCC5 /* RemoteHolderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteHolderTests.swift; sourceTree = "<group>"; };
+		B00354848DBB4341BBE82DDC /* RemoteSessionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSessionsTests.swift; sourceTree = "<group>"; };
 		A71737260CC3DB87A2B26220 /* SSHIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SSHIntegrationTests.swift; sourceTree = "<group>"; };
 		D1E2F3A4B5C6D7E8F9A0B1C2 /* TerminalStateDetector.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalStateDetector.swift; sourceTree = "<group>"; };
 		E2F3A4B5C6D7E8F9A0B1C2D3 /* TerminalStateDetectorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalStateDetectorTests.swift; sourceTree = "<group>"; };
@@ -263,6 +267,7 @@
 				D7E1A2B3C4D50026E5F600001026 /* SubprocessTests.swift */,
 				A1B2C3D40000000000000002 /* RemoteWorktreeScanTests.swift */,
 				AA697E65CB634662A4D4DCC5 /* RemoteHolderTests.swift */,
+				B00354848DBB4341BBE82DDC /* RemoteSessionsTests.swift */,
 				A1B2C3D40010E5F600002003 /* RemoteDirectoryListerTests.swift */,
 				A1B2C3D40010E5F600002004 /* RemoteFolderPickerModelTests.swift */,
 				A71737260CC3DB87A2B26220 /* SSHIntegrationTests.swift */,
@@ -303,6 +308,7 @@
 				D7E1A2B3C4D50024E5F600001024 /* Subprocess.swift */,
 				D7E1A2B3C4D50022E5F600001022 /* RemoteShell.swift */,
 				CD8948C1ED7E492F8FF2E56D /* RemoteHolder.swift */,
+				64CED4149AB745E380AAF7DE /* RemoteSessions.swift */,
 				D7E1A2B3C4D50020E5F600001020 /* AgentSessionDiscovery.swift */,
 			);
 			path = Services;
@@ -597,6 +603,7 @@
 				D7E1A2B3C4D50027E5F600001027 /* SubprocessTests.swift in Sources */,
 				A1B2C3D40000000000000001 /* RemoteWorktreeScanTests.swift in Sources */,
 				C09996D538F44D3F9E0E6737 /* RemoteHolderTests.swift in Sources */,
+				189DDCFA7D4540FDB6DCD574 /* RemoteSessionsTests.swift in Sources */,
 				A1B2C3D40010E5F600002103 /* RemoteDirectoryListerTests.swift in Sources */,
 				A1B2C3D40010E5F600002104 /* RemoteFolderPickerModelTests.swift in Sources */,
 				450EF5449C0B78E86452B863 /* SSHIntegrationTests.swift in Sources */,
@@ -663,6 +670,7 @@
 				D7E1A2B3C4D50025E5F600001025 /* Subprocess.swift in Sources */,
 				D7E1A2B3C4D50023E5F600001023 /* RemoteShell.swift in Sources */,
 				54C282A2E8534B25B7E10068 /* RemoteHolder.swift in Sources */,
+				CE750E892A5D4E4BA136C727 /* RemoteSessions.swift in Sources */,
 				D7E1A2B3C4D50021E5F600001021 /* AgentSessionDiscovery.swift in Sources */,
 				4A72F1CFFEF80585ED500C3F /* SettingsView.swift in Sources */,
 				366A365CFA1EFA718DEF53C6 /* SidebarView.swift in Sources */,
