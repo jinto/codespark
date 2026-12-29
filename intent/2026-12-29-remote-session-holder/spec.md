@@ -1,7 +1,7 @@
 # Spec: remote session holder
 
 - Intent: intent.md (approved 2026-12-29)
-- Status: 2026-12-29 승인본을 리뷰 뒤 고침(§10). 고친 것은 plan과 함께 다시 승인받는다
+- Status: approved 2026-12-30 (2026-12-29 승인본을 리뷰 뒤 고친 것, §10)
 - Next: plan.md
 
 ## 1. 실측 (2026-12-29)
