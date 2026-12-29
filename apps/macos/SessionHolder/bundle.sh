@@ -17,7 +17,7 @@ APP="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/Helpers/CodeSpark Sessions.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/ghostty"
 xcrun clang -std=c17 -Wall -Wextra -Werror -O2 -arch arm64 -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" \
-  -I"$GHOSTTY/include" -o "$APP/Contents/MacOS/codespark-sessions" state.c holder.c "$GHOSTTY/zig-out/lib/libghostty-vt.a"
+  -I"$GHOSTTY/include" -o "$APP/Contents/MacOS/codespark-sessions" state.c holder.c remote.c "$GHOSTTY/zig-out/lib/libghostty-vt.a"
 cp -R "$SHARE/terminfo" "$APP/Contents/Resources/"
 cp -R "$SHARE/ghostty/shell-integration" "$APP/Contents/Resources/ghostty/"
 cat > "$APP/Contents/Info.plist" <<PLIST

@@ -26,18 +26,9 @@
 // {1, 'C'} and hears one status byte.
 //   'S' screen   sends 'i' <u16 length> <bytes> | 'w' <rows> <cols>; hears terminal output.
 //   'C' control  sends 'E' to end the session; hears "ready <pid>\n", "exited <status>\n".
-//
-// A remote screen says {1, 'R'} and from then on both sides speak in frames:
-// <type> <u32 length> <content>. Over ssh a line saying "__CODESPARK_REMOTE__ ready"
-// comes first; startup files may have printed anything before it.
-//   sends 'H' <revision> <mode> <rows> <cols> <16 byte token> <old screen>, once
-//         mode 'n' may start a shell, on whose screen the old one is painted first
-//              'a' attaches only; 'r' too, and only while its token is the newest
-//         'i' <bytes> | 'w' <rows> <cols> | 'h' heartbeat
-//   hears one answer: 'A' <1 if the shell is new>, 'E' the shell has ended,
-//         'N' no such shell, 'V' another revision, 'T' taken by another screen,
-//         'F' <reason>. After 'A': 'o' <output>, 'h', and 'E' or 'T' at its end.
+//   'R' screen on another machine; from then on both sides speak as wire.h says.
 #include "state.h"
+#include "wire.h"
 #include <dirent.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -72,17 +63,15 @@ enum { VERSION = 1, OK = 1, OTHER_VERSION = 2, ENDED = 3 };
 #ifndef START_SECONDS
 #define START_SECONDS 10   // a holder nobody attaches to gives up
 #endif
-#ifndef BEAT_SECONDS
-#define BEAT_SECONDS 5
-#define SILENCE_SECONDS 15   // a remote screen not heard for this long is gone
-#endif
-enum { LINGER_SECONDS = 5, CONTROLS = 8, QUEUE = 1 << 20 };
-enum { REVISION = 1, TOKEN = 16, HELLO = 6 + TOKEN, FRAME = 5, LONGEST_FRAME = 8 << 20, NOTE_DAYS = 30 };
+enum { LINGER_SECONDS = 5, CONTROLS = 8, NOTE_DAYS = 30 };
 
 static bool speaks_frames;   // `open --remote`: nobody reads its stderr
 static _Noreturn void quit(int status, const char *format, ...) __attribute__((format(printf, 2, 3)));
 static void fail(const char *what) { quit(1, "%s: %s", what, strerror(errno)); }
-static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec / 1e9; }
+
+#ifdef __APPLE__
+int remote_main(char **arguments);   // remote.c
+#endif
 
 // MARK: - Paths
 
@@ -139,62 +128,6 @@ static bool leave_note(const char *kind) {
   return true;
 }
 
-// MARK: - Bytes
-
-static bool write_all(int fd, const void *bytes, size_t count) {
-  for (const char *p = bytes; count;) {
-    ssize_t n = write(fd, p, count);
-    if (n > 0) { p += n; count -= (size_t)n; }
-    else if (n < 0 && errno == EAGAIN) { struct pollfd f = {.fd = fd, .events = POLLOUT}; if (poll(&f, 1, 2000) <= 0) return false; }
-    else if (n == 0 || errno != EINTR) return false;
-  }
-  return true;
-}
-
-static bool read_all(int fd, void *bytes, size_t count) {
-  for (char *p = bytes; count;) {
-    ssize_t n = read(fd, p, count);
-    if (n > 0) { p += n; count -= (size_t)n; }
-    else if (n == 0 || errno != EINTR) return false;
-  }
-  return true;
-}
-
-typedef struct { char *bytes; size_t start, end, capacity; } Queue;
-static size_t queued(const Queue *q) { return q->end - q->start; }
-static void clear(Queue *q) { q->start = q->end = 0; }
-
-static void enqueue(Queue *q, const void *bytes, size_t count) {
-  if (q->start && q->end + count > q->capacity) { memmove(q->bytes, q->bytes + q->start, queued(q)); q->end -= q->start; q->start = 0; }
-  if (q->end + count > q->capacity) {
-    size_t capacity = (q->end + count) * 2;
-    char *grown = realloc(q->bytes, capacity);
-    if (!grown) return;
-    q->bytes = grown; q->capacity = capacity;
-  }
-  if (count) memcpy(q->bytes + q->end, bytes, count);
-  q->end += count;
-}
-
-static void frame_head(uint8_t head[FRAME], char type, size_t length) {
-  head[0] = (uint8_t)type;
-  for (int i = 0; i < 4; i++) head[1 + i] = (uint8_t)(length >> (24 - 8 * i));
-}
-static size_t frame_length(const uint8_t *head) { return (size_t)head[1] << 24 | (size_t)head[2] << 16 | (size_t)head[3] << 8 | head[4]; }
-
-static void enqueue_frame(Queue *q, char type, const void *bytes, size_t count) {
-  uint8_t head[FRAME];
-  frame_head(head, type, count);
-  enqueue(q, head, sizeof head);
-  enqueue(q, bytes, count);
-}
-
-static bool write_frame(int fd, char type, const void *bytes, size_t count) {
-  uint8_t head[FRAME];
-  frame_head(head, type, count);
-  return write_all(fd, head, sizeof head) && write_all(fd, bytes, count);
-}
-
 static _Noreturn void quit(int status, const char *format, ...) {
   char reason[1500];
   va_list values;
@@ -204,18 +137,6 @@ static _Noreturn void quit(int status, const char *format, ...) {
   if (speaks_frames) write_frame(1, 'F', reason, strlen(reason));
   else fprintf(stderr, "%s\n", reason);
   exit(status);
-}
-
-/// False when the other end is gone.
-static bool flush_queue(Queue *q, int fd) {
-  while (queued(q)) {
-    ssize_t n = write(fd, q->bytes + q->start, queued(q));
-    if (n > 0) q->start += (size_t)n;
-    else if (n < 0 && errno == EINTR) continue;
-    else return n < 0 && errno == EAGAIN;
-  }
-  clear(q);
-  return true;
 }
 
 // MARK: - Holder
@@ -792,25 +713,27 @@ static int splice_pipes(int fd) {
 static int answer_remote(char type) { return write_frame(1, type, "", 0) ? 0 : 1; }
 
 static int open_remote(const char *directory, const char *id) {
-  static const char ready[] = "\n__CODESPARK_REMOTE__ ready\n";
+  static const char ready[] = "\n" SIGN "ready\n";
   speaks_frames = true;
   signal(SIGPIPE, SIG_IGN);
   if (!write_all(1, ready, sizeof ready - 1)) return 1;
   set_paths(directory, id);
   sweep_notes(directory);
-  uint8_t head[FRAME];
-  if (!read_all(0, head, sizeof head)) return 0;
-  size_t length = frame_length(head);
-  uint8_t *hello = head[0] == 'H' && length >= 1 && length <= LONGEST_FRAME ? malloc(length) : NULL;
-  if (!hello) quit(1, "not a hello");
-  if (!read_all(0, hello, length)) return 0;
-
+  uint8_t head[FRAME], *hello = NULL;
+  size_t length = 0;
   const char *given = getenv("SSH_AUTH_SOCK");
   char *agent = given && *given && strlen(note_path("agent")) < sizeof socket_path ? strdup(given) : NULL;
   if (agent) setenv("SSH_AUTH_SOCK", note_path("agent"), 1);
-  double deadline = now() + 15, next_start = 0;
+  double deadline = 0, next_start = 0;
   pid_t started = 0;
-  while (now() < deadline) {
+  while (!hello || now() < deadline) {
+    if (!hello) {
+      if (!read_all(0, head, sizeof head)) return 0;
+      length = frame_length(head);
+      if (head[0] != 'H' || length < 1 || length > LONGEST_FRAME || !(hello = malloc(length))) quit(1, "not a hello");
+      if (!read_all(0, hello, length)) return 0;
+      deadline = now() + 15;
+    }
     int fd = connect_socket();
     if (fd >= 0) {
       static const uint8_t kind[2] = {VERSION, 'R'};
@@ -820,9 +743,12 @@ static int open_remote(const char *directory, const char *id) {
       if (write_all(fd, kind, 2) && write_all(fd, head, sizeof head) && write_all(fd, hello, length) && read_all(fd, answer, sizeof answer)) {
         if (answer[0] == 'A') link_agent(agent);
         if (!write_all(1, answer, sizeof answer)) return 1;
-        return splice_pipes(fd);
+        if (answer[0] != 'N') return splice_pipes(fd);
+        free(hello);
+        hello = NULL;   // it may ask for a new shell now
       }
       close(fd);
+      if (!hello) continue;
     }
     Holder holder = find_holder();
     if (holder == UNKNOWN) quit(1, "cannot ask for the shell: %s", strerror(errno));
@@ -830,7 +756,12 @@ static int open_remote(const char *directory, const char *id) {
       if (hello[0] != REVISION) return answer_remote('V');
       if (has_note("closed") || has_note("exited")) return answer_remote('E');
       if (length < HELLO) quit(1, "not a hello");
-      if (hello[1] != 'n') return answer_remote('N');
+      if (hello[1] != 'n') {
+        if (answer_remote('N')) return 1;
+        free(hello);
+        hello = NULL;
+        continue;
+      }
       if (now() >= next_start && (!started || waitpid(started, NULL, WNOHANG))) {
         link_agent(agent);
         started = start_holder(directory, id, NULL);
@@ -891,6 +822,9 @@ static int list_shells(const char *directory) {
 int main(int count, char **arguments) {
   char **a = arguments + 1;
   bool holds = *a && !strcmp(*a, "hold"), attach_only = false;
+#ifdef __APPLE__
+  if (*a && !strcmp(*a, "remote")) return remote_main(a + 1);
+#endif
   if (count == 5 && !strcmp(a[0], "open") && !strcmp(a[1], "--remote")) return open_remote(a[2], a[3]);
   if (count > 3 && !strcmp(a[0], "end")) return end_shells(a[1], a + 2);
   if (count == 3 && !strcmp(a[0], "list")) return list_shells(a[1]);
