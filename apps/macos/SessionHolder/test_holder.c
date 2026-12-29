@@ -2,7 +2,6 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
-#include <libproc.h>
 #include <poll.h>
 #include <signal.h>
 #include <stdbool.h>
@@ -13,11 +12,17 @@
 #include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <libproc.h>
 #include <util.h>
+#else
+#include <pty.h>
+#endif
 
 static int failures; static const char *name; static const char *holder; static char dir[64];
 #define CHECK(ok, ...) do { if (!(ok)) { failures++; printf("FAIL %s (line %d): ", name, __LINE__); printf(__VA_ARGS__); putchar('\n'); } } while (0)
@@ -134,22 +139,30 @@ static void test_environment(void) {
   CHECK(WITHIN(5, shows(r, "ok\r\n")), "nothing: %s", r->out); char want[512], cwd[256], real[1024]; getcwd(cwd, sizeof cwd); realpath(app, real); snprintf(want, sizeof want, "[%s/Contents/Resources/terminfo][%s/Contents/Resources/ghostty][0027][%s][40 120]", real, real, cwd);
   CHECK(strstr(r->out, want), "\n  want %s\n  got  %s", want, r->out); CHECK(!strstr(r->out, " 5 "), "the shell inherited descriptors: %s", r->out); end("env"); drop(r); snprintf(command, sizeof command, "rm -r %s", app); (void)!system(command);
 }
+#ifdef __APPLE__
+static pid_t parent_of(pid_t pid) { struct proc_bsdinfo info = {0}; proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof info); return (pid_t)info.pbi_ppid; }
+static double memory_of(pid_t pid) { struct rusage_info_v4 usage = {0}; proc_pid_rusage(pid, RUSAGE_INFO_V4, (void *)&usage); return (double)usage.ri_phys_footprint; }
 static void test_responsible(void) {
   pid_t (*responsible)(pid_t) = (pid_t (*)(pid_t))dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid"); if (!responsible) { CHECK(0, "cannot ask macOS"); return; }
-  Relay *r = OPEN("tcc", "sleep 30"); pid_t shell = shell_of("tcc"); struct proc_bsdinfo info = {0}; proc_pidinfo(shell, PROC_PIDTBSDINFO, 0, &info, sizeof info); pid_t parent = (pid_t)info.pbi_ppid;
+  Relay *r = OPEN("tcc", "sleep 30"); pid_t shell = shell_of("tcc"); pid_t parent = parent_of(shell);
   CHECK(responsible(shell) == parent, "responsible %d, holder %d", responsible(shell), parent); drop(r); nap(.2); CHECK(responsible(shell) == parent, "changed after the app went: %d", responsible(shell)); end("tcc");
 }
+#else
+static pid_t parent_of(pid_t pid) { char file[64]; int parent = 0; snprintf(file, sizeof file, "/proc/%d/stat", pid); FILE *f = fopen(file, "r"); if (f) { if (fscanf(f, "%*d (%*[^)]) %*c %d", &parent) != 1) parent = 0; fclose(f); } return parent; }
+static double memory_of(pid_t pid) { char file[64]; long pages = 0; snprintf(file, sizeof file, "/proc/%d/statm", pid); FILE *f = fopen(file, "r"); if (f) { if (fscanf(f, "%*d %ld", &pages) != 1) pages = 0; fclose(f); } return (double)pages * (double)sysconf(_SC_PAGESIZE); }
+static void test_responsible(void) {}   // only macOS has the idea
+#endif
 static void test_answers_while_alone(void) {
-  Relay *r = OPEN("ask", "stty raw -echo; echo READY; sleep 1; printf '\\033[c'; dd bs=1 count=4 2>/dev/null | od -An -tx1; sleep 30"); CHECK(WITHIN(5, shows(r, "READY")), "not ready"); drop(r); nap(3);
-  r = start(holder, "ask", true, NULL); CHECK(WITHIN(3, shows(r, "1b  5b  3f")), "nobody answered: %s", r->out); end("ask"); drop(r);
+  Relay *r = OPEN("ask", "stty raw -echo; echo READY; sleep 1; printf '\\033[c'; dd bs=1 count=4 2>/dev/null | od -An -tx1 | tr -s ' '; sleep 30"); CHECK(WITHIN(5, shows(r, "READY")), "not ready"); drop(r); nap(3);
+  r = start(holder, "ask", true, NULL); CHECK(WITHIN(3, shows(r, "1b 5b 3f")), "nobody answered: %s", r->out); end("ask"); drop(r);
 }
 static void test_ends_a_shell_that_ignores_hangup(void) {
   Relay *r = OPEN("deaf", "trap '' HUP; echo \"pid:$$:\"; while :; do sleep 1; done"); CHECK(WITHIN(5, shows(r, "pid:")), "not ready"); pid_t shell = shell_of("deaf"); int fd = control("deaf"); (void)!write(fd, "E", 1); double t = now(); CHECK(WITHIN(8, !exists("deaf")), "never ends"); CHECK(now() - t > 1, "no patience"); CHECK(WITHIN(2, gone(shell)), "left running with nobody to reach it"); close(fd); drop(r);
 }
 static void test_questions_without_end(void) {
   Relay *r = OPEN("nosy", "stty raw -echo; echo READY; while :; do printf '\\033[c\\033[c\\033[c\\033[c\\033[c\\033[c\\033[c\\033[c'; done"); CHECK(WITHIN(5, shows(r, "READY")), "not ready");
-  struct proc_bsdinfo info = {0}; proc_pidinfo(shell_of("nosy"), PROC_PIDTBSDINFO, 0, &info, sizeof info); drop(r); struct rusage_info_v4 a, b; nap(1); proc_pid_rusage((int)info.pbi_ppid, RUSAGE_INFO_V4, (void *)&a); nap(2.5); proc_pid_rusage((int)info.pbi_ppid, RUSAGE_INFO_V4, (void *)&b);
-  double grew = ((double)b.ri_phys_footprint - (double)a.ri_phys_footprint) / 1048576; CHECK(grew < 8, "%.0f MB more in 2.5s", grew); end("nosy");
+  pid_t keeper = parent_of(shell_of("nosy")); CHECK(keeper > 1, "no holder"); drop(r); nap(1); double before = memory_of(keeper); nap(2.5);
+  double grew = (memory_of(keeper) - before) / 1048576; CHECK(grew < 8, "%.0f MB more in 2.5s", grew); end("nosy");
 }
 static void test_unwanted(void) { // built with START_SECONDS=8
   pid_t p = fork(); if (p < 0) _exit(1); if (!p) { execl(holder, holder, "hold", dir, "alone", (char *)NULL); _exit(126); } CHECK(WITHIN(5, exists("alone")), "did not start"); int s; CHECK(WITHIN(5, waitpid(p, &s, WNOHANG) == p), "waits forever"); CHECK(!exists("alone"), "socket left");
@@ -162,11 +175,138 @@ static void test_login_shell(void) {
   Relay *r = OPEN("login", NULL); CHECK(WITHIN(10, (type(r, "echo \"L:$0:$SHELL:\"\r"), nap(.3), shows(r, "L:-"))), "not a login shell: %s", r->out); end("login"); drop(r);
 }
 
+// MARK: - From another machine: `open --remote` on two pipes, as sshd runs it
+
+typedef struct { pid_t pid; int in, out; size_t have; bool greeted; uint8_t buffer[1 << 21]; char type; uint8_t body[1 << 17]; size_t length; char text[1 << 16]; size_t shown; } Far;
+static Far *far_start(const char *id, const char *script) {
+  Far *f = calloc(1, sizeof *f); int in[2], out[2]; if (pipe(in) || pipe(out)) _exit(1);
+  if (!(f->pid = fork())) {
+    dup2(in[0], 0); dup2(out[1], 1); for (int i = 3; i < 64; i++) close(i);
+    if (script) setenv("CODESPARK_START", script, 1); else unsetenv("CODESPARK_START");
+    execl(holder, holder, "open", "--remote", dir, id, (char *)NULL); _exit(126);
+  }
+  close(in[0]); close(out[1]); f->in = in[1]; f->out = out[0]; fcntl(f->in, F_SETFD, FD_CLOEXEC); fcntl(f->out, F_SETFD, FD_CLOEXEC); fcntl(f->out, F_SETFL, O_NONBLOCK); return f;
+}
+static void far_send(Far *f, char type, const void *body, size_t length) { uint8_t head[5] = {(uint8_t)type, (uint8_t)(length >> 24), (uint8_t)(length >> 16), (uint8_t)(length >> 8), (uint8_t)length}; (void)!write(f->in, head, 5); if (length) (void)!write(f->in, body, length); }
+static void far_hello(Far *f, uint8_t revision, char mode, char token, const char *screen) {
+  static uint8_t h[70000]; size_t n = strlen(screen); h[0] = revision; h[1] = (uint8_t)mode; h[2] = 0; h[3] = 40; h[4] = 0; h[5] = 120; memset(h + 6, token, 16); memcpy(h + 22, screen, n); far_send(f, 'H', h, 22 + n);
+}
+/// The next frame, waiting for it. False on silence, or when the other end is gone (type 0).
+static bool far_next(Far *f, double seconds) {
+  double end = now() + seconds;
+  for (;;) {
+    if (!f->greeted) { uint8_t *newline; while ((newline = memchr(f->buffer, '\n', f->have))) { size_t n = (size_t)(newline - f->buffer) + 1; f->greeted = n > 1 && !strncmp((char *)f->buffer, "__CODESPARK_REMOTE__ ready\n", n); memmove(f->buffer, f->buffer + n, f->have -= n); if (f->greeted) break; } }
+    if (f->greeted && f->have >= 5) {
+      f->length = (size_t)f->buffer[1] << 24 | (size_t)f->buffer[2] << 16 | (size_t)f->buffer[3] << 8 | f->buffer[4];
+      if (f->length > sizeof f->body) { CHECK(0, "a frame of %zu bytes", f->length); return false; }
+      if (f->have >= 5 + f->length) { f->type = (char)f->buffer[0]; memcpy(f->body, f->buffer + 5, f->length); memmove(f->buffer, f->buffer + 5 + f->length, f->have -= 5 + f->length); return true; }
+    }
+    f->type = 0; double left = end - now(); if (left <= 0) return false;
+    struct pollfd p = {.fd = f->out, .events = POLLIN}; if (poll(&p, 1, (int)(left * 1000) + 1) <= 0) continue;
+    ssize_t n = read(f->out, f->buffer + f->have, sizeof f->buffer - f->have); if (n == 0) return false; if (n > 0) f->have += (size_t)n;
+  }
+}
+static bool gone_quietly(Far *f) { struct pollfd p = {.fd = f->out, .events = POLLIN}; char byte; return poll(&p, 1, 0) > 0 && read(f->out, &byte, 0) == 0 && (p.revents & POLLHUP) && !(p.revents & POLLIN); }
+/// Collects output until a frame that is neither output nor a heartbeat: its type, or 0.
+static char far_until(Far *f, const char *text, double seconds) {
+  double end = now() + seconds * PATIENCE;
+  while (now() < end) {
+    if (text && strstr(f->text, text)) return 'o';
+    if (!far_next(f, end - now())) return 0;
+    if (f->type == 'o') { if (f->shown + f->length >= sizeof f->text) f->shown = 0; memcpy(f->text + f->shown, f->body, f->length); f->shown += f->length; f->text[f->shown] = 0; }
+    else if (f->type != 'h') return f->type;
+  }
+  return 0;
+}
+static bool far_shows(Far *f, const char *text) { return far_until(f, text, 4) == 'o'; }
+static void far_drop(Far *f) { kill(real(f->pid), SIGKILL); waitpid(f->pid, NULL, 0); close(f->in); close(f->out); free(f); }
+/// Opens, says hello and returns the answer: 'A', 'E', 'N', 'T', 'F', 'V'.
+static Far *far_open(const char *id, char mode, char token, const char *script, const char *screen, char *answer) { Far *f = far_start(id, script); far_hello(f, 1, mode, token, screen); *answer = far_until(f, NULL, 5); return f; }
+static char far_ask(const char *id, char mode, char token) { char answer; far_drop(far_open(id, mode, token, "sleep 30", "", &answer)); return answer; }
+static int tool(const char *verb, const char *a, const char *b, char *said, size_t room) {
+  int out[2], status; if (pipe(out)) _exit(1); pid_t p = fork(); if (!p) { dup2(out[1], 1); for (int i = 3; i < 64; i++) close(i); execl(holder, holder, verb, dir, a, b, (char *)NULL); _exit(126); }
+  close(out[1]); size_t n = 0; ssize_t r; while (n < room - 1 && (r = read(out[0], said + n, room - 1 - n)) > 0) n += (size_t)r; said[n] = 0; close(out[0]); waitpid(p, &status, 0); return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+static bool far_end(const char *id) { char said[256]; return tool("end", id, NULL, said, sizeof said) == 0; }
+static void tidy(void) { char command[128]; snprintf(command, sizeof command, "rm -rf '%s'", dir); (void)!system(command); }   // the notes that outlive a shell
+
+static void test_remote_survives(void) {
+  char a; Far *f = far_open("far", 'n', 'x', "stty -echo; echo \"[$(stty size)][${CODESPARK_START-gone}]\"; while read l; do echo \"got:$l\"; done", "\x1b[2JOLD SCREEN\r\n", &a);
+  CHECK(a == 'A' && f->length == 1 && f->body[0] == 1, "not a new shell: %c", a); CHECK(far_shows(f, "[40 120][gone]"), "saw %s", f->text); CHECK(strstr(f->text, "OLD SCREEN"), "the old screen is not there");
+  pid_t shell = shell_of("far"); far_drop(f); nap(.2); CHECK(!gone(shell), "died with its connection");
+  f = far_open("far", 'r', 'x', NULL, "NOT THIS", &a); CHECK(a == 'A' && f->body[0] == 0, "answer %c", a); CHECK(far_shows(f, "gone]"), "screen not restored"); CHECK(strstr(f->text, "OLD SCREEN") && !strstr(f->text, "NOT THIS"), "saw %s", f->text);
+  far_send(f, 'i', "hello\r", 6); CHECK(far_shows(f, "got:hello"), "input lost"); far_send(f, 'w', "\0\12\0\24", 4); CHECK(shell_of("far") == shell, "another shell");
+  CHECK(far_end("far"), "end failed"); CHECK(WITHIN(2, gone(shell)), "outlived the end"); CHECK(far_until(f, NULL, 3) == 'E', "said %c", f->type); CHECK(exists("far.closed") && !exists("far") && !exists("far.lock"), "files"); far_drop(f);
+  CHECK(far_ask("far", 'n', 'x') == 'E', "a closed tab got a new shell"); tidy();
+}
+static void test_remote_exit(void) {
+  int codes[] = {0, 3, 255}; for (int i = 0; i < 3; i++) {
+    char a, id[8], script[64]; snprintf(id, sizeof id, "x%d", i); snprintf(script, sizeof script, "read x; echo BYE; exit %d", codes[i]); Far *f = far_open(id, 'n', 'x', script, "", &a); CHECK(a == 'A', "answer %c", a);
+    double t = now(); far_send(f, 'i', "\r", 1); CHECK(far_until(f, NULL, 4) == 'E', "exit %d said %c", codes[i], f->type); CHECK(now() - t < 1, "took %.1fs", now() - t); CHECK(strstr(f->text, "BYE"), "last words lost"); far_drop(f);
+    CHECK(WITHIN(1, !exists(id)), "holder stayed"); CHECK(far_ask(id, 'r', 'x') == 'E' && far_ask(id, 'a', 'x') == 'E', "an ended shell is not remembered"); }
+  char a; Far *f = far_open("while", 'n', 'x', "sleep 1", "", &a); far_drop(f); CHECK(WITHIN(4, exists("while.exited") && !exists("while")), "ended with nobody watching, and no note"); CHECK(far_ask("while", 'r', 'x') == 'E', "not remembered"); tidy();
+}
+static void test_remote_nobody_there(void) {
+  CHECK(far_ask("none", 'a', 'x') == 'N' && far_ask("none", 'r', 'x') == 'N', "answer"); CHECK(!exists("none.lock"), "started one anyway");
+  Far *f = far_start("none", NULL); far_hello(f, 9, 'n', 'x', ""); CHECK(far_until(f, NULL, 5) == 'V', "revision 9: %c", f->type); far_drop(f);
+  int fd = open(path("shut.lock"), O_CREAT | O_RDWR, 0600); fchmod(fd, 0); close(fd); if (getuid()) { CHECK(far_ask("shut", 'r', 'x') == 'F', "could not ask, but claimed to know"); CHECK(!far_end("shut"), "claimed to have ended it"); } tidy();
+}
+static void test_remote_other_version(void) {
+  char a; Far *f = far_open("ver", 'n', 'x', "sleep 30", "", &a); pid_t shell = shell_of("ver"); Far *g = far_start("ver", NULL); far_hello(g, 9, 'a', 'y', ""); CHECK(far_until(g, NULL, 5) == 'V', "said %c", g->type); CHECK(!gone(shell), "hurt"); far_drop(g); far_drop(f); far_end("ver"); tidy();
+}
+static void test_remote_owner(void) {
+  char a; Far *f = far_open("own", 'n', 'x', "while read l; do echo \"got:$l\"; done", "", &a); Far *g = far_open("own", 'a', 'y', NULL, "", &a); CHECK(a == 'A', "a new screen may take it: %c", a);
+  CHECK(far_until(f, NULL, 3) == 'T', "the older screen heard %c", f->type); CHECK(far_ask("own", 'r', 'x') == 'T', "and took it back by itself"); far_send(g, 'i', "still\r", 6); CHECK(far_shows(g, "got:still"), "the owner was disturbed"); far_drop(g);
+  CHECK(far_ask("own", 'r', 'y') == 'A', "the owner could not return"); CHECK(far_ask("own", 'a', 'x') == 'A', "asked by the user"); far_drop(f); far_end("own"); tidy();
+}
+/// Lets time pass on a connection that is alive: beats as a client does. False if it was dropped.
+static bool far_wait(Far *f, double seconds) { double end = now() + seconds, beat = 0; while (now() < end) { if (now() > beat) { far_send(f, 'h', NULL, 0); beat = now() + 1; } if (!far_next(f, .1) && f->type == 0 && gone_quietly(f)) return false; if (f->type && !strchr("oh", f->type)) return false; } return true; }
+static int number_in(const char *id) { FILE *file = fopen(path(id), "r"); int n = 0; if (file) { if (fscanf(file, "%d", &n) != 1) n = 0; fclose(file); } return n; }
+static void test_remote_silence(void) { // built with BEAT_SECONDS=1, SILENCE_SECONDS=4
+  char a, script[256]; snprintf(script, sizeof script, "i=0; while :; do head -c 100000 /dev/zero | tr '\\0' z; i=$((i+1)); echo $i > %s; sleep .02; done", path("count"));
+  Far *f = far_open("dead", 'n', 'x', script, "", &a); CHECK(a == 'A', "answer %c", a); nap(3); int stuck = number_in("count");   // nothing read, nothing said: a laptop with its lid shut
+  CHECK(WITHIN(3, number_in("count") > stuck + 50), "the program stands still at %d", stuck); far_drop(f);
+  f = far_open("quiet", 'n', 'x', "echo HERE; sleep 60", "", &a); CHECK(far_wait(f, 7), "a quiet tab was dropped: %c", f->type); far_drop(f); far_end("dead"); far_end("quiet"); tidy();
+}
+static void test_remote_unread_paste(void) {
+  char a; Far *f = far_open("paste", 'n', 'x', "stty raw -echo; echo READY; sleep 8; head -c 3000000 | wc -c; sleep 30", "", &a); CHECK(far_shows(f, "READY"), "not ready");
+  static char junk[50000]; memset(junk, 'x', sizeof junk); pid_t writer = fork(); if (!writer) { for (int i = 0; i < 60; i++) far_send(f, 'i', junk, sizeof junk); for (;;) { far_send(f, 'h', NULL, 0); nap(1); } }
+  double end = now() + 7; char other = 0; while (now() < end && !other) { if (far_next(f, .5)) { if (!strchr("oh", f->type)) other = f->type; } else if (gone_quietly(f)) other = '0'; }
+  CHECK(!other, "dropped while the program was not reading: %c", other); CHECK(far_shows(f, "3000000"), "paste lost: %s", f->text); kill(real(writer), SIGKILL); waitpid(writer, NULL, 0); far_drop(f); far_end("paste"); tidy();
+}
+static void test_remote_end_races(void) {
+  char script[200]; snprintf(script, sizeof script, "echo $$ > %s; sleep 60", path("pid"));
+  for (int i = 0; i < 60; i++) {
+    char a, id[8]; snprintf(id, sizeof id, "r%d", i); unlink(path("pid"));
+    if (i % 3 == 0) { CHECK(far_end(id), "nothing to end is not a failure"); CHECK(far_ask(id, 'n', 'x') == 'E', "opened after its end"); }
+    else if (i % 3 == 1) { Far *f = far_start(id, script); far_hello(f, 1, 'n', 'x', ""); usleep((useconds_t)(i * 1500)); CHECK(far_end(id), "end failed"); far_until(f, NULL, 1); far_drop(f); }
+    else { Far *f = far_open(id, 'n', 'x', script, "", &a); CHECK(far_end(id), "end failed"); far_drop(f); }
+    nap(.05); int pid = number_in("pid"); CHECK(!pid || gone(pid), "round %d: the shell outlived its end", i); char lock[16]; snprintf(lock, sizeof lock, "%s.lock", id); CHECK(WITHIN(1, !exists(lock)), "round %d: a holder is left", i); if (failures) break;
+  } tidy();
+}
+static void test_remote_agent(void) {
+  char a, target[128] = ""; setenv("SSH_AUTH_SOCK", "/tmp/first", 1); Far *f = far_open("agent", 'n', 'x', "echo \"<$SSH_AUTH_SOCK=$(readlink \"$SSH_AUTH_SOCK\")>\"; sleep 30", "", &a); char want[160]; snprintf(want, sizeof want, "<%s=/tmp/first>", path("agent.agent")); CHECK(far_shows(f, want), "saw %s", f->text);
+  setenv("SSH_AUTH_SOCK", "/tmp/second", 1); Far *g = far_open("agent", 'a', 'y', NULL, "", &a); CHECK(WITHIN(1, readlink(path("agent.agent"), target, sizeof target - 1) > 0 && !strcmp(target, "/tmp/second")), "still %s", target);
+  setenv("SSH_AUTH_SOCK", "/tmp/third", 1); CHECK(far_ask("agent", 'r', 'x') == 'T', "not refused"); CHECK(readlink(path("agent.agent"), target, sizeof target - 1) > 0 && !strcmp(target, "/tmp/second"), "a refused screen changed it: %s", target); far_drop(f); far_drop(g); far_end("agent"); CHECK(!exists("agent.agent"), "link left"); tidy();
+}
+static void test_remote_secrets(void) {
+  char a; Far *f = far_open("hush", 'n', 'x', "echo READY; : SCRIPTWORD; sleep 30", "SCREENWORD\r\n", &a); CHECK(far_shows(f, "READY"), "not ready"); FILE *ps = popen("ps -axww -o command= 2>/dev/null || ps ax -o args=", "r"); char l[8192]; while (fgets(l, sizeof l, ps)) CHECK(!strstr(l, "SCRIPTWORD") && !strstr(l, "SCREENWORD"), "anyone can read %s", l); pclose(ps); far_drop(f); far_end("hush"); tidy();
+}
+static void test_remote_list(void) {
+  char a, said[256]; Far *f = far_open("one", 'n', 'x', "sleep 30", "", &a), *g = far_open("two", 'n', 'x', "sleep 30", "", &a); CHECK(tool("list", NULL, NULL, said, sizeof said) == 0 && strstr(said, "one\n") && strstr(said, "two\n") && strlen(said) == 8, "said %s", said);
+  double t = now(); CHECK(tool("end", "one", "two", said, sizeof said) == 0 && strstr(said, "one\n") && strstr(said, "two\n"), "said %s", said); CHECK(now() - t < 3, "took %.1fs", now() - t); CHECK(tool("list", NULL, NULL, said, sizeof said) == 0 && !*said, "still lists %s", said); far_drop(f); far_drop(g); tidy();
+  char kept[80]; snprintf(kept, sizeof kept, "%s", dir); snprintf(dir, sizeof dir, "/nonexistent/x"); CHECK(far_ask("id", 'n', 'x') == 'F', "no reason given"); snprintf(dir, sizeof dir, "%s", kept);
+}
+static void test_remote_old_notes(void) {
+  far_end("old"); far_end("new"); struct timeval long_ago[2] = {{.tv_sec = time(NULL) - 31 * 86400}, {.tv_sec = time(NULL) - 31 * 86400}}; utimes(path("old.closed"), long_ago); CHECK(far_ask("other", 'a', 'x') == 'N', "answer"); CHECK(!exists("old.closed") && exists("new.closed"), "swept the wrong ones"); tidy();
+}
+
 int main(int argc, char **argv) {
   if (argc < 2) return 2; holder = argv[1]; setvbuf(stdout, NULL, _IONBF, 0); signal(SIGPIPE, SIG_IGN);
   struct { const char *n; void (*f)(void); } t[] = {
 #define T(f) {#f, test_##f}
-    T(survives), T(exit), T(exits_at_once), T(background_job), T(many_at_once), T(big_paste), T(paste_into_echo), T(screen_that_does_not_read), T(other_version), T(attach_only), T(environment), T(responsible), T(answers_while_alone), T(ends_a_shell_that_ignores_hangup), T(questions_without_end), T(unwanted), T(bad_arguments), T(login_shell)};
+    T(survives), T(exit), T(exits_at_once), T(background_job), T(many_at_once), T(big_paste), T(paste_into_echo), T(screen_that_does_not_read), T(other_version), T(attach_only), T(environment), T(responsible), T(answers_while_alone), T(ends_a_shell_that_ignores_hangup), T(questions_without_end), T(unwanted), T(bad_arguments), T(login_shell),
+    T(remote_survives), T(remote_exit), T(remote_nobody_there), T(remote_other_version), T(remote_owner), T(remote_silence), T(remote_unread_paste), T(remote_end_races), T(remote_agent), T(remote_secrets), T(remote_list), T(remote_old_notes)};
   int count = sizeof t / sizeof *t, total = 0; pid_t pids[64]; double t0 = now();
   for (int i = 0; i < count; i++) if (!(pids[i] = fork())) { // side by side, each in its own directory
     name = t[i].n; snprintf(dir, sizeof dir, "/tmp/cshold.%d.%d", getppid(), i); double s = now(); if (argc < 3 || !strcmp(argv[2], name)) { t[i].f(); if (!failures) printf("ok %s %.1fs\n", name, now() - s); } rmdir(dir); _exit(failures ? 1 : 0); }
