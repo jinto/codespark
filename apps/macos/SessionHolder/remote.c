@@ -128,6 +128,11 @@ static char key(double seconds, bool enter_only) {
 
 typedef struct { pid_t pid; int in, out, err; } Ssh;
 
+/// Ctrl-C at a question is for ssh. It would take us along, and the app would see a
+/// relay that died and connect again without a word.
+static void keep_signals(void) { signal(SIGPIPE, SIG_IGN); signal(SIGINT, SIG_IGN); signal(SIGQUIT, SIG_IGN); signal(SIGTSTP, SIG_IGN); }
+static void leave_signals(void) { signal(SIGPIPE, SIG_DFL); signal(SIGINT, SIG_DFL); signal(SIGQUIT, SIG_DFL); signal(SIGTSTP, SIG_DFL); }
+
 static Ssh start_ssh(const char *command, bool may_ask) {
   int in[2], out[2], err[2];
   if (pipe(in) || pipe(out) || pipe(err)) { perror("pipe"); leave(1); }
@@ -135,15 +140,19 @@ static Ssh start_ssh(const char *command, bool may_ask) {
   fcntl(ssh.in, F_SETFD, FD_CLOEXEC); fcntl(ssh.out, F_SETFD, FD_CLOEXEC); fcntl(ssh.err, F_SETFD, FD_CLOEXEC);
   if ((ssh.pid = fork()) < 0) { perror("fork"); leave(1); }
   if (!ssh.pid) {
-    signal(SIGPIPE, SIG_DFL); signal(SIGHUP, SIG_DFL); signal(SIGTERM, SIG_DFL);
+    signal(SIGHUP, SIG_DFL); signal(SIGTERM, SIG_DFL);
+    leave_signals();
     dup2(in[0], 0); dup2(out[1], 1); dup2(err[1], 2);
     close(in[0]); close(out[1]); close(err[1]);
     char *run = NULL;
     if (asprintf(&run, "exec %s", command) < 0) _exit(1);
     const char *a[16] = {"sh", "-c", run, "ssh"};
     int n = 4;
-    if (tab.known) { a[n++] = "-o"; a[n++] = "ControlMaster=no"; a[n++] = "-o"; a[n++] = "ControlPath=none"; }   // likely the dead one
-    if (!may_ask) { a[n++] = "-o"; a[n++] = "BatchMode=yes"; a[n++] = "-o"; a[n++] = "ConnectTimeout=10"; }
+    if (tab.known) {
+      a[n++] = "-o"; a[n++] = "ControlMaster=no"; a[n++] = "-o"; a[n++] = "ControlPath=none";   // likely the dead one
+      a[n++] = "-o"; a[n++] = "ConnectTimeout=10";
+    }
+    if (!may_ask) { a[n++] = "-o"; a[n++] = "BatchMode=yes"; }
     execv("/bin/sh", (char **)a);
     _exit(127);
   }
@@ -274,7 +283,8 @@ static Event connection(const char *command, char mode, bool may_ask) {
     }
     double t = now();
     if (ready && t > heard + SILENCE_SECONDS) break;
-    if (!ready && !may_ask && t > heard + 2 * SILENCE_SECONDS) break;
+    // Long enough to type a password; a server that stalls must not hold the tab for good.
+    if (!ready && tab.known && t > heard + (may_ask ? 8 : 2) * SILENCE_SECONDS) break;
     if (ready && t > beat) { if (!queued(&to)) enqueue_frame(&to, 'h', "", 0); beat = t + BEAT_SECONDS; }
   }
 over:
@@ -291,7 +301,8 @@ static void go_plain(const char *command) {
   say(*tab.said ? tab.said : "the server has changed");
   say("\r\n");
   write_all(1, tab.old, tab.old_count);
-  signal(SIGPIPE, SIG_DFL);
+  if (tab.has_tty) tcflush(0, TCIFLUSH);   // typed before anyone knew where it would go
+  leave_signals();
   char *run = NULL;
   if (asprintf(&run, "exec %s", command) >= 0) execl("/bin/sh", "sh", "-c", run, (char *)NULL);
   perror("sh");
@@ -321,7 +332,7 @@ int remote_main(char **a) {
   tab.has_tty = !tcgetattr(0, &tab.cooked);
   if (pipe(size_pipe)) { perror("pipe"); return 1; }
   for (int i = 0; i < 2; i++) { fcntl(size_pipe[i], F_SETFL, O_NONBLOCK); fcntl(size_pipe[i], F_SETFD, FD_CLOEXEC); }
-  signal(SIGPIPE, SIG_IGN);
+  keep_signals();
   signal(SIGWINCH, on_size); signal(SIGHUP, on_end); signal(SIGTERM, on_end);
 
   char mode = reattach ? 'a' : 'n';

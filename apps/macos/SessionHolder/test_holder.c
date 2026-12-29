@@ -265,7 +265,7 @@ static int number_in(const char *id) { FILE *file = fopen(path(id), "r"); int n 
 static void test_remote_silence(void) { // built with BEAT_SECONDS=1, SILENCE_SECONDS=4
   char a, script[256]; snprintf(script, sizeof script, "i=0; while :; do head -c 100000 /dev/zero | tr '\\0' z; i=$((i+1)); echo $i > %s; sleep .02; done", path("count"));
   Far *f = far_open("dead", 'n', 'x', script, "", &a); CHECK(a == 'A', "answer %c", a); nap(3); int stuck = number_in("count");   // nothing read, nothing said: a laptop with its lid shut
-  CHECK(WITHIN(3, number_in("count") > stuck + 50), "the program stands still at %d", stuck); far_drop(f);
+  CHECK(WITHIN(3, number_in("count") > stuck + 50), "the program stands still at %d", stuck); CHECK(WITHIN(2, waitpid(f->pid, NULL, WNOHANG) == f->pid), "its relay stays behind"); close(f->in); close(f->out); free(f);
   f = far_open("quiet", 'n', 'x', "echo HERE; sleep 60", "", &a); CHECK(far_wait(f, 7), "a quiet tab was dropped: %c", f->type); far_drop(f); far_end("dead"); far_end("quiet"); tidy();
 }
 static void test_remote_unread_paste(void) {
@@ -273,6 +273,13 @@ static void test_remote_unread_paste(void) {
   static char junk[50000]; memset(junk, 'x', sizeof junk); pid_t writer = fork(); if (!writer) { for (int i = 0; i < 60; i++) far_send(f, 'i', junk, sizeof junk); for (;;) { far_send(f, 'h', NULL, 0); nap(1); } }
   double end = now() + 7; char other = 0; while (now() < end && !other) { if (far_next(f, .5)) { if (!strchr("oh", f->type)) other = f->type; } else if (gone_quietly(f)) other = '0'; }
   CHECK(!other, "dropped while the program was not reading: %c", other); CHECK(far_shows(f, "3000000"), "paste lost: %s", f->text); kill(real(writer), SIGKILL); waitpid(writer, NULL, 0); far_drop(f); far_end("paste"); tidy();
+}
+/// The link dies during a paste the program isn't reading, and it has much to say.
+static void test_remote_silence_both_ways(void) {
+  char a, script[256]; snprintf(script, sizeof script, "stty raw -echo; echo READY; sleep 2; i=0; while :; do head -c 100000 /dev/zero | tr '\\0' z; i=$((i+1)); echo $i > %s; sleep .02; done", path("count"));
+  Far *f = far_open("both", 'n', 'x', script, "", &a); CHECK(far_shows(f, "READY"), "not ready"); static char junk[50000]; memset(junk, 'x', sizeof junk);
+  pid_t writer = fork(); if (!writer) { for (;;) far_send(f, 'i', junk, sizeof junk); }
+  nap(5); int stuck = number_in("count"); CHECK(WITHIN(3, number_in("count") > stuck + 50), "the program stands still at %d", stuck); kill(real(writer), SIGKILL); waitpid(writer, NULL, 0); far_drop(f); far_end("both"); tidy();
 }
 static void test_remote_end_races(void) {
   char script[200]; snprintf(script, sizeof script, "echo $$ > %s; sleep 60", path("pid"));
@@ -287,7 +294,7 @@ static void test_remote_end_races(void) {
 static void test_remote_agent(void) {
   char a, target[128] = ""; setenv("SSH_AUTH_SOCK", "/tmp/first", 1); Far *f = far_open("agent", 'n', 'x', "echo \"<$SSH_AUTH_SOCK=$(readlink \"$SSH_AUTH_SOCK\")>\"; sleep 30", "", &a); char want[160]; snprintf(want, sizeof want, "<%s=/tmp/first>", path("agent.agent")); CHECK(far_shows(f, want), "saw %s", f->text);
   setenv("SSH_AUTH_SOCK", "/tmp/second", 1); Far *g = far_open("agent", 'a', 'y', NULL, "", &a); CHECK(WITHIN(1, readlink(path("agent.agent"), target, sizeof target - 1) > 0 && !strcmp(target, "/tmp/second")), "still %s", target);
-  setenv("SSH_AUTH_SOCK", "/tmp/third", 1); CHECK(far_ask("agent", 'r', 'x') == 'T', "not refused"); CHECK(readlink(path("agent.agent"), target, sizeof target - 1) > 0 && !strcmp(target, "/tmp/second"), "a refused screen changed it: %s", target); far_drop(f); far_drop(g); far_end("agent"); CHECK(!exists("agent.agent"), "link left"); tidy();
+  setenv("SSH_AUTH_SOCK", "/tmp/third", 1); CHECK(far_ask("agent", 'r', 'x') == 'T', "not refused"); CHECK(readlink(path("agent.agent"), target, sizeof target - 1) > 0 && !strcmp(target, "/tmp/second"), "a refused screen changed it: %s", target); unsetenv("SSH_AUTH_SOCK"); CHECK(far_ask("agent", 'a', 'z') == 'A' && !exists("agent.agent") && readlink(path("agent.agent"), target, sizeof target) < 0, "the agent of an earlier connection is left to one without"); far_drop(f); far_drop(g); far_end("agent"); CHECK(!exists("agent.agent"), "link left"); tidy();
 }
 static void test_remote_secrets(void) {
   char a; Far *f = far_open("hush", 'n', 'x', "echo READY; : SCRIPTWORD; sleep 30", "SCREENWORD\r\n", &a); CHECK(far_shows(f, "READY"), "not ready"); FILE *ps = popen("ps -axww -o command= 2>/dev/null || ps ax -o args=", "r"); char l[8192]; while (fgets(l, sizeof l, ps)) CHECK(!strstr(l, "SCRIPTWORD") && !strstr(l, "SCREENWORD"), "anyone can read %s", l); pclose(ps); far_drop(f); far_end("hush"); tidy();
@@ -310,7 +317,7 @@ int main(int argc, char **argv) {
   struct { const char *n; void (*f)(void); } t[] = {
 #define T(f) {#f, test_##f}
     T(survives), T(exit), T(exits_at_once), T(background_job), T(many_at_once), T(big_paste), T(paste_into_echo), T(screen_that_does_not_read), T(other_version), T(attach_only), T(environment), T(responsible), T(answers_while_alone), T(ends_a_shell_that_ignores_hangup), T(questions_without_end), T(unwanted), T(bad_arguments), T(login_shell),
-    T(remote_survives), T(remote_exit), T(remote_nobody_there), T(remote_other_version), T(remote_owner), T(remote_silence), T(remote_unread_paste), T(remote_end_races), T(remote_agent), T(remote_secrets), T(remote_list), T(remote_try), T(remote_old_notes)};
+    T(remote_survives), T(remote_exit), T(remote_nobody_there), T(remote_other_version), T(remote_owner), T(remote_silence), T(remote_silence_both_ways), T(remote_unread_paste), T(remote_end_races), T(remote_agent), T(remote_secrets), T(remote_list), T(remote_try), T(remote_old_notes)};
   int count = sizeof t / sizeof *t, total = 0; pid_t pids[64]; double t0 = now();
   for (int i = 0; i < count; i++) if (!(pids[i] = fork())) { // side by side, each in its own directory
     name = t[i].n; snprintf(dir, sizeof dir, "/tmp/cshold.%d.%d", getppid(), i); double s = now(); if (argc < 3 || !strcmp(argv[2], name)) { t[i].f(); if (!failures) printf("ok %s %.1fs\n", name, now() - s); } rmdir(dir); _exit(failures ? 1 : 0); }

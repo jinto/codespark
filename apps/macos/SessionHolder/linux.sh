@@ -40,9 +40,11 @@ build() {
   # The same input has to give the same bytes: servers name their copy after them.
   touch -t 202601010000 "$here/codespark-sessions"
   (cd "$here" && COPYFILE_DISABLE=1 tar --format ustar -cf - codespark-sessions) \
-    | gzip -9n > "$OUT/codespark-sessions-$cpu.tar.gz"
+    | gzip -9n > "$here/archive"
+  mv "$here/archive" "$OUT/codespark-sessions-$cpu.tar.gz"
   echo "$made" > "$here/made"
 }
 
-for cpu in "$@"; do build "$cpu" & done
-for job in $(jobs -p); do wait "$job"; done
+jobs=()
+for cpu in "$@"; do build "$cpu" & jobs+=($!); done
+for job in "${jobs[@]}"; do wait "$job"; done

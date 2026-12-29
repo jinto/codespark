@@ -265,6 +265,11 @@ final class AppModel: ObservableObject {
             projectGroups = saved
         }
         startMonitorTimers()
+        remoteSessions?.shellsRemoved = { [weak self] ids in
+            for id in ids {
+                self?.terminalHostDidClose(sessionID: id, snapshot: TerminalSnapshotViewData(cols: 0, rows: 0, lines: []), closeReason: .userClosed)
+            }
+        }
     }
 
     func attachLiveSessions() async {
@@ -396,6 +401,8 @@ final class AppModel: ObservableObject {
     /// False leaves Ghostty to say "Process exited", which is where an ordinary
     /// ssh tab shows why it ended.
     func surfaceProcessDidExit(sessionID id: String) -> Bool {
+        // Quit and End All: these tabs come back with their screens.
+        if endsSessionsOnQuit, isHeld(sessionID: id) { return true }
         if remoteTabs.contains(id) {
             let ending = remoteSessions?.takeEnding(of: id)
             if ending == .plain { remoteTabs.remove(id); return false }
@@ -504,7 +511,7 @@ final class AppModel: ObservableObject {
                 let over = remoteSessions?.settleLastRun() ?? []
                 reattachedIDs = (sessionHolders?.running() ?? []).union(remoteSessions?.running() ?? [])
                 try await core.reconcileInterruptedSessions(running: reattachedIDs)
-                for id in over { try? await core.consumeInterruptedSession(sessionId: id) }
+                for id in over where (try? await core.consumeInterruptedSession(sessionId: id)) != nil { remoteSessions?.rowIsClosed(id) }
                 remoteSessions?.deliverEnds()
                 hasReconciledOnLaunch = true
             }
@@ -1890,6 +1897,7 @@ extension AppModel: TerminalHostDelegate {
         Task { [weak self] in
             do {
                 try await self?.core.recordFinalSnapshotAndClose(sessionID: sessionID, snapshot: snapshot, closeReason: closeReason)
+                self?.remoteSessions?.rowIsClosed(sessionID)
             } catch {
                 NSLog("[CodeSpark] final snapshot failed for session \(sessionID): \(error)")
             }

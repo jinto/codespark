@@ -42,6 +42,10 @@ protocol RemoteSessionHolding: AnyObject {
     func takeEnding(of id: String) -> RemoteEnding?
     /// The user closed the tab. Returns at once; what can't be delivered is kept.
     func end(_ id: String)
+    /// The store has it that the tab is closed; until then it is remembered here.
+    func rowIsClosed(_ id: String)
+    /// Called with the tabs whose shells went with the helper.
+    var shellsRemoved: ((Set<String>) -> Void)? { get set }
     /// Delivers what is owed to servers that could not be reached before.
     func deliverEnds()
     /// For quitting: comes back within three seconds.
@@ -58,6 +62,8 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
         var isEnding = false
         /// The tab must not come back, even if the app dies before the store hears.
         var isClosed = false
+        /// The server has ended it; only the store hasn't heard.
+        var isOver = false
     }
 
     /// What the user said about a server, per machine: an address may lead to several.
@@ -70,7 +76,9 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
     private let defaults: UserDefaults
     private let holder: RemoteHolder
     private let helper: () -> URL?
-    private var ledger: [String: Entry] { didSet { if ledger != oldValue { save() } } }
+    private var ledger: [String: Entry] { didSet { if ledger != oldValue { isSaved = save() } } }
+    private var isSaved = true
+    var shellsRemoved: ((Set<String>) -> Void)?
     /// Servers seen to have the helper in this run of the app.
     private var ready: [String: RemoteMachine] = [:]
     /// Servers not to be asked again in this run: they take no key, are not ours to
@@ -78,6 +86,8 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
     private var passedOver: Set<String> = []
     private var preparing: [String: Task<RemoteMachine?, Never>] = [:]
     private var unreachableUntil: [String: Date] = [:]
+    /// Allowed servers that were away a moment ago: tabs being restored don't each wait.
+    private var awayUntil: [String: Date] = [:]
     private var delivering: Set<String> = []
 
     /// `store` as for `SessionHolders`: an app on a copy of the store has a ledger of
@@ -94,11 +104,13 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
         ledger = saved.flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) } ?? [:]
     }
 
-    private func save() {
+    private func save() -> Bool {
         do {
             try JSONEncoder().encode(ledger).write(to: URL(fileURLWithPath: directory + "/remote.json"), options: .atomic)
+            return true
         } catch {
             NSLog("[CodeSpark] could not write down the shells on servers: \(error)")
+            return false
         }
     }
 
@@ -138,6 +150,7 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
         let allowed = known.filter(\.isAllowed)
         guard known.isEmpty || !allowed.isEmpty, !passedOver.contains(server) else { return nil }
 
+        if asking == nil, let until = awayUntil[server], until > Date() { return nil }
         asking?.show(remoteActivity: "Checking \(server)…")
         defer { asking?.show(remoteActivity: nil) }
         var failure: Error?
@@ -145,10 +158,14 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
             // Also fails when it is another machine that answers.
             do { try await holder.install(info, on: answer.machine); return answer.machine } catch { failure = error }
         }
+        if let failure = failure as? RemoteHolder.Failure, failure.isUnreachable {
+            awayUntil[server] = Date().addingTimeInterval(60)
+            return nil
+        }
         guard let asking else { return nil }
 
         guard let probe = await holder.probe(info) else {
-            if allowed.isEmpty { passedOver.insert(server) }   // else it is only away for now
+            if allowed.isEmpty { passedOver.insert(server) }
             return nil
         }
         if let answer = known.first(where: { $0.machine == probe.machine }) {
@@ -192,8 +209,10 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
         guard let info = SSHConnectionInfo(uri: "ssh://" + server) else { return }
         let ids = ledger.filter { $0.value.machine == machine }.map(\.key)
         try await holder.remove(from: info, machine: machine, ending: ids)
-        ids.forEach { ledger[$0] = nil }
+        for id in ids { ledger[id]?.isEnding = true; ledger[id]?.isClosed = true; ledger[id]?.isOver = true }
         drop(machine, from: server)
+        // Not left to the relays: one that is away now would wait for a helper that is gone.
+        shellsRemoved?(Set(ids))
     }
 
     /// For a server that will never answer again: what is owed to it goes too.
@@ -214,6 +233,8 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
     func open(_ id: String, on info: SSHConnectionInfo, machine: RemoteMachine, replaying screen: TerminalSnapshotViewData?) -> String? {
         guard helper() != nil else { return nil }
         ledger[id] = Entry(address: info.uri, machine: machine)
+        // A shell nobody wrote down is lost at the next launch.
+        guard isSaved else { ledger[id] = nil; return nil }
         return command(for: id, on: info, machine: machine, isReattaching: false, replaying: screen)
     }
 
@@ -248,7 +269,7 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
         let ending = RemoteEnding(rawValue: text)
         switch ending {
         case .ended:
-            ledger[id] = nil
+            isOver(id)
         case .closed, .plain:
             // It may have got as far as starting one before it gave up.
             if let entry = ledger[id] {
@@ -265,7 +286,9 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
         var over = Set(ledger.filter(\.value.isClosed).keys)
         for file in (try? FileManager.default.contentsOfDirectory(atPath: directory)) ?? [] where file.hasSuffix(".ended") {
             let id = String(file.dropLast(6))
-            if takeEnding(of: id) == .ended { over.insert(id) }
+            // Quit and End All ends shells whose tabs are to come back.
+            let wasRunning = ledger[id]?.isEnding == false
+            if takeEnding(of: id) == .ended, wasRunning { over.insert(id) }
         }
         return over
     }
@@ -274,7 +297,17 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
         guard ledger[id] != nil else { return }
         ledger[id]?.isEnding = true
         ledger[id]?.isClosed = true
+        // One the user just closed is worth another try.
+        if let entry = ledger[id], let info = SSHConnectionInfo(uri: entry.address) { unreachableUntil[Self.server(info)] = nil }
         deliverEnds()
+    }
+
+    private func isOver(_ id: String) {
+        if ledger[id]?.isClosed == true { ledger[id]?.isOver = true } else { ledger[id] = nil }
+    }
+
+    func rowIsClosed(_ id: String) {
+        if ledger[id]?.isOver == true { ledger[id] = nil } else { ledger[id]?.isClosed = false }
     }
 
     private struct Batch { let server: String; let info: SSHConnectionInfo; let machine: RemoteMachine; var ids: [String] }
@@ -282,7 +315,7 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
     /// One connection per server, however many tabs were closed.
     private func batches() -> [Batch] {
         var found: [String: Batch] = [:]
-        for (id, entry) in ledger where entry.isEnding {
+        for (id, entry) in ledger where entry.isEnding && !entry.isOver {
             guard let info = SSHConnectionInfo(uri: entry.address) else { continue }
             let server = Self.server(info)
             found["\(server) \(entry.machine.id)", default: Batch(server: server, info: info, machine: entry.machine, ids: [])].ids.append(id)
@@ -298,7 +331,7 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
             Task {
                 let ended = await holder.end(batch.ids, on: batch.info, machine: batch.machine)
                 delivering.remove(key)
-                ended.forEach { ledger[$0] = nil }
+                ended.forEach(isOver)
                 if ended.count < batch.ids.count {
                     unreachableUntil[batch.server] = Date().addingTimeInterval(600)
                 } else {
@@ -322,7 +355,7 @@ final class RemoteSessions: ObservableObject, RemoteSessionHolding {
             }
         }
         _ = group.wait(timeout: .now() + 3)
-        done.ids.forEach { ledger[$0] = nil }
+        done.ids.forEach(isOver)
     }
 
     private final class Box: @unchecked Sendable {

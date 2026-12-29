@@ -18,7 +18,10 @@ struct RemoteMachine: Codable, Equatable {
 struct RemoteHolder {
     struct Failure: Error, LocalizedError, Equatable {
         let reason: String
+        /// The server didn't answer; nothing is known about the helper.
+        var isUnreachable = false
         var errorDescription: String? { reason }
+        static let otherMachine = Failure(reason: "Another machine answers at this address.")
     }
 
     struct Probe: Equatable {
@@ -49,7 +52,9 @@ struct RemoteHolder {
         state=$HOME/.local/state/codespark/$machine
         holders=$HOME/.local/share/codespark/holder
         answer() { printf '\n__CODESPARK_ANSWER__ %s\n' "$1"; }
-        any_holder() { for run in $(cd "$holders" 2>/dev/null && ls -t); do run=$holders/$run/run; [ -x "$run" ] && return; done; return 1; }
+        any_holder() { for run in $(cd "$holders" 2>/dev/null && ls -t); do run=$holders/$run/run; works "$run" && return; done; return 1; }
+        # A home shared between machines may hold a program for another CPU. Ours says 2 to nothing.
+        works() { [ -x "$1" ] && { "$1" >/dev/null 2>&1; [ $? = 2 ]; }; }
 
         """#
 
@@ -65,11 +70,14 @@ struct RemoteHolder {
 
     /// The first word after the marker, and every line that follows it.
     private func ask(_ info: SSHConnectionInfo, _ script: String, timeout: TimeInterval, input: URL? = nil) async throws -> (String, [String]) {
-        let result = try await Subprocess.run(ssh, arguments(info, script), timeout: timeout, input: input)
+        let result: Subprocess.Result
+        do { result = try await Subprocess.run(ssh, arguments(info, script), timeout: timeout, input: input) } catch {
+            throw Failure(reason: error.localizedDescription, isUnreachable: true)
+        }
         let lines = result.out.components(separatedBy: "\n")
         guard let at = lines.firstIndex(where: { $0.hasPrefix(Self.marker + " ") }) else {
             let said = result.err.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Failure(reason: said.isEmpty ? "The server did not answer." : said)
+            throw Failure(reason: said.isEmpty ? "The server did not answer." : said, isUnreachable: true)
         }
         return (String(lines[at].dropFirst(Self.marker.count + 1)), lines[(at + 1)...].filter { !$0.isEmpty })
     }
@@ -126,7 +134,7 @@ struct RemoteHolder {
         switch try await ask(info, check, timeout: 15).0 {
         case "there": return
         case "missing": break
-        default: throw Failure(reason: "Another machine answers at this address.")
+        default: throw Failure.otherMachine
         }
 
         var file = archive(for: machine.system)
@@ -157,7 +165,7 @@ struct RemoteHolder {
             answer installed
             """#
         let (word, lines) = try await ask(info, script, timeout: 120, input: file)
-        guard word == "installed" else { throw Failure(reason: lines.first ?? "Another machine answers at this address.") }
+        guard word == "installed" else { throw lines.first.map { Failure(reason: $0) } ?? .otherMachine }
     }
 
     private static func same(_ machine: RemoteMachine) -> String {
@@ -184,7 +192,7 @@ struct RemoteHolder {
             speak() { printf '\\n__CODESPARK_REMOTE__ %s\\n' "$1"; exit; }
             [ "$machine" = \(RemoteShell.quoted(machine.id)) ] || speak machine
             run=$holders/\(version)/run
-            [ -x "$run" ] || any_holder || speak 'failed the helper is not installed there any more'
+            works "$run" || any_holder || speak 'failed the helper is not installed there any more'
             (umask 077; mkdir -p "$state")
             \(enter)export CODESPARK_START=\(RemoteShell.quoted(start))
             exec "$run" open --remote "$state" \(RemoteShell.quoted(id))
@@ -220,13 +228,17 @@ struct RemoteHolder {
                 case " \(ids.joined(separator: " ")) " in *" $id "*) ;; *) answer foreign; exit;; esac
               done
               [ -z "$alive" ] || "$run" end "$state" $alive >/dev/null || { answer unsure; exit; }
+            elif ls "$state"/*.lock >/dev/null 2>&1; then answer unsure; exit   # nobody to ask whether they live
             fi
-            rm -rf "$holders" "$state" && answer removed || answer unsure
+            rm -rf "$state" || { answer unsure; exit; }
+            # Another machine with this home may still run shells from these.
+            ls "${state%/*}"/*/*.lock >/dev/null 2>&1 || rm -rf "$holders"
+            answer removed
             """
         switch try await ask(info, script, timeout: 30).0 {
         case "removed": return
         case "foreign": throw Failure(reason: "Shells opened from another computer are still running there.")
-        case "machine": throw Failure(reason: "Another machine answers at this address.")
+        case "machine": throw Failure.otherMachine
         default: throw Failure(reason: "The shells there could not be ended.")
         }
     }

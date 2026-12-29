@@ -41,6 +41,9 @@ final class RemoteTabTests: XCTestCase {
         }
         func end(_ id: String) { ended.append(id); runningIDs.remove(id) }
         func deliverEnds() {}
+        private(set) var closedRows: [String] = []
+        func rowIsClosed(_ id: String) { closedRows.append(id) }
+        var shellsRemoved: ((Set<String>) -> Void)?
         func finish(endingAll: Bool) { finished.append(endingAll) }
     }
 
@@ -169,6 +172,7 @@ final class RemoteTabTests: XCTestCase {
         let model = model()
         await model.load()
         XCTAssertEqual(core.consumedInterruptedSessions, ["gone"])
+        XCTAssertEqual(remote.closedRows, ["gone"])
     }
 
     func test_shells_without_a_row_are_offered_not_ended() async {
@@ -226,6 +230,24 @@ final class RemoteTabTests: XCTestCase {
         XCTAssertEqual(remote.finished, [false])
         hosts[0].finishClose(sessionID: id, snapshot: .fixture(lines: []), closeReason: .userClosed)
         XCTAssertEqual(remote.ended, [id])
+    }
+
+    func test_tabs_close_when_their_shells_went_with_the_helper() async throws {
+        let (model, id) = try await openTab()
+        remote.shellsRemoved?([id, "never shown"])
+        XCTAssertTrue(model.liveSessions.isEmpty)
+        await settle { core.closedSessionIDs.count == 2 }
+        XCTAssertEqual(Set(core.closedSessionIDs), [id, "never shown"])
+    }
+
+    func test_ending_everything_on_quit_closes_no_tab() async throws {
+        let (model, id) = try await openTab()
+        model.endsSessionsOnQuit = true
+        remote.endings[id] = .ended
+        XCTAssertTrue(model.surfaceProcessDidExit(sessionID: id))
+        try await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertEqual(model.liveSessions.map(\.id), [id])
+        XCTAssertTrue(core.closedSessionIDs.isEmpty)
     }
 
     func test_closing_a_tab_that_was_never_shown_ends_its_shell() async {
@@ -363,12 +385,17 @@ final class RemoteSessionsTests: XCTestCase {
         let next = try self.sessions()
         XCTAssertEqual(next.running(), [])
         next.deliverEnds()
+        await settle { asked.count == 2 }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(try self.sessions().settleLastRun(), ["a"], "ended there, but the store hasn't closed the tab")
+        next.rowIsClosed("a")
         await settle { (try? Data(contentsOf: URL(fileURLWithPath: folder + "/remote.json"))) == Data("{}".utf8) }
         XCTAssertEqual(try String(contentsOfFile: folder + "/remote.json", encoding: .utf8), "{}")
     }
 
     func test_tabs_on_one_server_are_ended_in_one_trip() async throws {
-        try server("printf '\\n__CODESPARK_ANSWER__ ended\\na\\nb\\nc\\n'")
+        // As the relays do, whose shells end under them.
+        try server("for i in a b c; do printf ended > '\(folder)'/$i.ended; done; printf '\\n__CODESPARK_ANSWER__ ended\\na\\nb\\nc\\n'")
         let sessions = try sessions()
         for id in ["a", "b", "c"] { _ = sessions.open(id, on: info, machine: machine, replaying: nil) }
         sessions.finish(endingAll: false)
@@ -378,6 +405,22 @@ final class RemoteSessionsTests: XCTestCase {
         XCTAssertEqual(asked.count, 1)
         XCTAssertEqual(try self.sessions().settleLastRun(), [], "those tabs come back with their screens")
         XCTAssertEqual(try String(contentsOfFile: folder + "/remote.json", encoding: .utf8), "{}")
+    }
+
+    func test_a_shell_that_cannot_be_written_down_is_not_opened() throws {
+        let sessions = try sessions()
+        try FileManager.default.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder) }
+        XCTAssertNil(sessions.open("a", on: info, machine: machine, replaying: nil))
+    }
+
+    func test_restoring_many_tabs_waits_once_for_a_server_that_is_away() async throws {
+        defaults.set(try JSONEncoder().encode(["me@box": [RemoteSessions.Answer(machine: machine, isAllowed: true)]]), forKey: StorageKeys.remoteHolderAnswers)
+        let sessions = try sessions()
+        for _ in 0..<3 { _ = await sessions.prepare(info, asking: nil) }
+        XCTAssertEqual(asked.count, 1)
+        _ = await sessions.prepare(info, asking: user)
+        XCTAssertEqual(asked.count, 2, "a tab the user opens finds out for itself")
     }
 
     func test_quitting_does_not_wait_for_a_server_that_is_away() throws {
@@ -509,7 +552,10 @@ final class RemoteSessionsTests: XCTestCase {
         do { try await sessions.removeHelper(from: "me@box", machine: machine); XCTFail("removed") } catch {}
         XCTAssertEqual(sessions.running(), ["a"])
         try server("printf '\\n__CODESPARK_ANSWER__ removed\\n'")
+        var removed: Set<String> = []
+        sessions.shellsRemoved = { removed = $0 }
         try await sessions.removeHelper(from: "me@box", machine: machine)
+        XCTAssertEqual(removed, ["a"])
         XCTAssertEqual(sessions.running(), [])
         XCTAssertTrue(sessions.answers.isEmpty)
     }

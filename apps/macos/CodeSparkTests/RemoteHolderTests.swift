@@ -191,6 +191,17 @@ final class RemoteHolderTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: home.path + "/.local/state/codespark/" + machine.id))
     }
 
+    func test_removing_refuses_when_nothing_can_tell_whether_shells_live() async throws {
+        let machine = try await probed()
+        try await holder.install(info, on: machine)
+        _ = try open("theirs", machine, typing: "sleep 60\n", seconds: 1)
+        let helpers = home.path + "/.local/share/codespark"
+        try sh("mv \(helpers)/holder \(helpers)/away")
+        do { try await holder.remove(from: info, machine: machine, ending: []); XCTFail("removed") } catch {}
+        XCTAssertTrue(try sh("ls \(home.path)/.local/state/codespark/*").contains("theirs.lock"))
+        try sh("mv \(helpers)/away \(helpers)/holder")
+    }
+
     /// The bundle the Mac's own tabs use sits in a folder named by its signature;
     /// here it is the app's, whose folder has a plain name.
     func test_the_command_leaves_room_for_options_before_the_host() async throws {

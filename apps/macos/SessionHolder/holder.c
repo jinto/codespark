@@ -438,7 +438,9 @@ static int hold(char **command) {
     }
     if (framed) {
       double t = now();
-      if (queued(&to_pty) >= QUEUE) heard_at = t;   // it is us who isn't listening
+      // It is us who isn't listening. Unless nothing gets out either: then the program
+      // is stuck between both, and only letting go of the screen frees it.
+      if (queued(&to_pty) >= QUEUE && queued(&to_screen) < QUEUE) heard_at = t;
       if (t >= heard_at + SILENCE_SECONDS) close_screen();   // or the program would stand still behind a dead link
       else if (t >= beat_at) {
         if (!queued(&to_screen)) enqueue_frame(&to_screen, 'h', "", 0);
@@ -664,12 +666,14 @@ static int relay(const char *directory, const char *id, bool attach_only, char *
 
 // MARK: - Remote
 
-/// The shell keeps one path for the ssh agent; each connection brings its own socket.
+/// The shell keeps one path for the ssh agent; each connection brings its own socket,
+/// or none, and then the one before it is not left for this screen to use.
 static void link_agent(const char *agent) {
   char next[sizeof socket_path + 40];
-  if (!agent) return;
   snprintf(next, sizeof next, "%s.%d", note_path("agent"), (int)getpid());
-  if (symlink(agent, next) || rename(next, note_path("agent"))) unlink(next);
+  if (agent && !symlink(agent, next) && !rename(next, note_path("agent"))) return;
+  unlink(next);
+  unlink(note_path("agent"));
 }
 
 static void sweep_notes(const char *directory) {
@@ -689,17 +693,20 @@ static void sweep_notes(const char *directory) {
 static int splice_pipes(int fd) {
   static uint8_t bytes[65536];
   Queue in = {0}, out = {0};
-  double deadline = 0;   // set once the holder has hung up: its last words, but not for ever
+  double moved = now();   // when something last got out: behind a dead link nothing does, for ever
   fcntl(0, F_SETFL, O_NONBLOCK); fcntl(1, F_SETFL, O_NONBLOCK); fcntl(fd, F_SETFL, O_NONBLOCK);
   while (true) {
+    size_t waiting = queued(&out);
     if (!flush_queue(&out, 1)) return 0;
+    if (!queued(&out) || queued(&out) < waiting) moved = now();
+    if (now() > moved + SILENCE_SECONDS) return 0;
     if (fd >= 0 && !flush_queue(&in, fd)) clear(&in);
-    if (fd < 0 && (!queued(&out) || now() > deadline)) return 0;
+    if (fd < 0 && !queued(&out)) return 0;
     struct pollfd f[3] = {{.fd = queued(&in) < QUEUE ? 0 : -1, .events = POLLIN},
                           {.fd = fd, .events = (short)((queued(&out) < QUEUE ? POLLIN : 0) | (queued(&in) ? POLLOUT : 0))},
                           {.fd = queued(&out) ? 1 : -1, .events = POLLOUT}};
     if (!f[1].events) f[1].fd = -1;   // a hangup would spin
-    if (poll(f, 3, fd < 0 ? 1000 : -1) < 0) { if (errno == EINTR) continue; return 1; }
+    if (poll(f, 3, queued(&out) ? 1000 : -1) < 0) { if (errno == EINTR) continue; return 1; }
     if (f[0].revents) {
       ssize_t n = read(0, bytes, sizeof bytes);
       if (n == 0 || (n < 0 && errno != EAGAIN && errno != EINTR)) return 0;
@@ -708,7 +715,7 @@ static int splice_pipes(int fd) {
     if (f[1].revents & (POLLIN | POLLHUP | POLLERR)) {
       ssize_t n = read(fd, bytes, sizeof bytes);
       if (n > 0) enqueue(&out, bytes, (size_t)n);
-      else if (n == 0 || (errno != EAGAIN && errno != EINTR)) { close(fd); fd = -1; deadline = now() + SILENCE_SECONDS; }
+      else if (n == 0 || (errno != EAGAIN && errno != EINTR)) { close(fd); fd = -1; }
     }
   }
 }

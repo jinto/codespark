@@ -170,7 +170,7 @@ jobs:
           xcrun stapler staple "$APP_PATH"
 
       - name: Create DMG
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         run: |
           brew install create-dmg
           APP_PATH="build/Build/Products/Release/CodeSpark.app"
@@ -187,7 +187,7 @@ jobs:
             "$APP_PATH"
 
       - name: Upload to GitHub Release
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
         with:
           files: CodeSpark-*.dmg

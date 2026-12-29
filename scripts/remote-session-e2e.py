@@ -306,6 +306,8 @@ finally:
         shutil.rmtree(ROOT)
     for folder in [SOCKETS, ledger_folder(f"{ROOT}/copy/store.sqlite3"), SUPPORT]:
         shutil.rmtree(folder, ignore_errors=True)
+    # Deleting the whole domain leaves some of it behind.
+    subprocess.run(["defaults", "delete", NAME, "remoteHolderAnswers"], capture_output=True)
     subprocess.run(["defaults", "delete", NAME], capture_output=True)
 print(f"{failures} failed" if failures else "all passed")
 sys.exit(1 if failures else 0)

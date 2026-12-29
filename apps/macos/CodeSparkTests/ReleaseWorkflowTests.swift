@@ -214,7 +214,7 @@ final class ReleaseWorkflowTests: XCTestCase {
         XCTAssertTrue(workflow.contains("  build:\n    needs: linux\n"))
         XCTAssertTrue(workflow.contains("[ubuntu-latest, ubuntu-24.04-arm]"))
         for step in ["Create DMG", "Upload to GitHub Release"] {
-            XCTAssertTrue(workflow.contains("- name: \(step)\n        if: github.ref_type == 'tag'\n"),
+            XCTAssertTrue(workflow.contains("- name: \(step)\n        if: github.event_name == 'push' && github.ref_type == 'tag'\n"),
                           "\(step)이 태그가 아닌 실행에서도 돈다")
         }
     }

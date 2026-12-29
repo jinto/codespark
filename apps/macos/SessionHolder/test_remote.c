@@ -22,7 +22,7 @@ static Tab *start(const char *flags, const char *shell) {
   snprintf(ssh, sizeof ssh, "/bin/sh -c 'cd %s; echo \"$*\" >> asked; echo $$ > ssh; [ -e before ] && . ./before; CODESPARK_START=$(cat start) exec %s open --remote %s id' ssh \"$@\"", dir, holder, far);
   put("start", shell); snprintf(command, sizeof command, "%s", flags);
   struct winsize w = {.ws_row = 24, .ws_col = 100}; if ((t->pid = forkpty(&t->fd, NULL, NULL, &w)) < 0) { perror("forkpty"); _exit(1); }
-  if (!t->pid) { const char *a[12] = {holder, "remote"}; int n = 2; for (char *f = strtok(command, " "); f; f = strtok(NULL, " ")) a[n++] = f; a[n++] = dir; a[n++] = "id"; a[n++] = ssh; a[n++] = "echo PLAIN; read x"; a[n] = NULL; execv(holder, (char **)a); _exit(126); }
+  if (!t->pid) { const char *a[12] = {holder, "remote"}; int n = 2; for (char *f = strtok(command, " "); f; f = strtok(NULL, " ")) a[n++] = f; a[n++] = dir; a[n++] = "id"; a[n++] = ssh; a[n++] = "/bin/sh -c 'echo PLAIN; read x'"; a[n] = NULL; execv(holder, (char **)a); _exit(126); }
   fcntl(t->fd, F_SETFD, FD_CLOEXEC); fcntl(t->fd, F_SETFL, O_NONBLOCK); return t;
 }
 static void pump(Tab *t) { ssize_t n; while (t->n < sizeof t->out - 1 && (n = read(t->fd, t->out + t->n, sizeof t->out - 1 - t->n)) > 0) { for (ssize_t i = 0; i < n; i++) if (!t->out[t->n + (size_t)i]) t->out[t->n + (size_t)i] = '?'; t->n += (size_t)n; } t->out[t->n] = 0; }
@@ -82,6 +82,12 @@ static void test_server_restarted(void) {
 static void test_plain(void) {
   put("before", "echo \"__CODESPARK_REMOTE__ failed no space left\"; exit 0"); put("old", "OLD SCREEN\r\n"); char flags[200]; snprintf(flags, sizeof flags, "--replay %s", in_dir("old")); Tab *t = start(flags, "echo READY"); CHECK(WITHIN(2, shows(t, "PLAIN")), "saw %s", t->out); CHECK(shows(t, "no space left") && shows(t, "OLD SCREEN"), "saw %s", t->out); CHECK(!strcmp(get("id.ended"), "plain"), "said %s", get("id.ended")); struct termios m; tcgetattr(t->fd, &m); CHECK(m.c_lflag & ICANON, "left raw"); hang_up(t);
 }
+static void test_typing_before_it_turns_plain(void) {
+  put("before", "sleep 1; echo \"__CODESPARK_REMOTE__ failed no space left\"; exit 0"); Tab *t = start("", "echo READY"); nap(.4); type(t, "rm important\r"); CHECK(WITHIN(3, shows(t, "PLAIN")), "saw %s", t->out); nap(.5); CHECK(!closed(t), "the plain command read what was typed before it"); hang_up(t);
+}
+static void test_interrupting_a_question(void) {
+  put("before", "case \"$*\" in *BatchMode*) exit 255;; esac; printf 'password: ' > /dev/tty; read p < /dev/tty"); Tab *t = start("", reader()); CHECK(WITHIN(2, shows(t, "password: ")), "not asked"); type(t, "\x03"); CHECK(WITHIN(2, shows(t, "Cannot connect")), "saw %s", t->out); CHECK(!strcmp(get("id.ended"), "closed"), "said %s", get("id.ended")); hang_up(t);
+}
 static void test_other_machine(void) {
   Tab *t = start("", reader()); CHECK(WITHIN(3, shows(t, "READY")), "saw %s", t->out); put("before", "echo; echo __CODESPARK_REMOTE__ machine; exit 0"); break_link(); CHECK(WITHIN(4, shows(t, "Another machine answers")), "saw %s", t->out); int asked = (int)strlen(get("asked")); nap(1); CHECK((int)strlen(get("asked")) == asked, "tries by itself"); unlink(in_dir("before")); forget(t); type(t, "\r"); CHECK(WITHIN(3, shows(t, "READY")), "Enter does nothing: %s", t->out); hang_up(t);
 }
@@ -114,7 +120,7 @@ int main(int argc, char **argv) {
   if (argc < 2) return 2; holder = argv[1]; setvbuf(stdout, NULL, _IONBF, 0); signal(SIGPIPE, SIG_IGN);
   struct { const char *n; void (*f)(void); } t[] = {
 #define T(f) {#f, test_##f}
-    T(decisions), T(exit), T(break), T(typing_while_away), T(ended_while_away), T(new_tab_cannot_connect), T(new_tab_refused_in_words), T(reattach_waits_for_the_server), T(reattach_comes_back_by_itself), T(server_restarted), T(plain), T(other_machine), T(two_screens), T(silent_link), T(no_leftovers), T(password), T(ssh_talks_while_attached), T(resize), T(big_paste)};
+    T(decisions), T(exit), T(break), T(typing_while_away), T(ended_while_away), T(new_tab_cannot_connect), T(new_tab_refused_in_words), T(reattach_waits_for_the_server), T(reattach_comes_back_by_itself), T(server_restarted), T(plain), T(typing_before_it_turns_plain), T(interrupting_a_question), T(other_machine), T(two_screens), T(silent_link), T(no_leftovers), T(password), T(ssh_talks_while_attached), T(resize), T(big_paste)};
   int count = sizeof t / sizeof *t, total = 0; pid_t pids[64]; double t0 = now();
   for (int i = 0; i < count; i++) if (!(pids[i] = fork())) { // side by side, each in its own directory
     name = t[i].n; snprintf(dir, sizeof dir, "/tmp/csremote.%d.%d", getppid(), i); snprintf(far, sizeof far, "%s/far", dir); mkdir(dir, 0700); double s = now(); if (argc < 3 || !strcmp(argv[2], name)) { t[i].f(); if (!failures) printf("ok %s %.1fs\n", name, now() - s); } clean(); _exit(failures ? 1 : 0); }
