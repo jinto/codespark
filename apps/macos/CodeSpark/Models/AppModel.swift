@@ -36,6 +36,14 @@ final class AppModel: ObservableObject {
     /// Shells still running that no tab belongs to — a crash between closing a
     /// tab and ending its shell. The user decides; something may be running there.
     @Published var straySessionIDs: Set<String> = []
+    /// A server's name and what was found there, while the user decides about it.
+    struct RemoteQuestion {
+        let server: String
+        let probe: RemoteHolder.Probe
+        fileprivate let answer: CheckedContinuation<Bool?, Never>
+    }
+    @Published private(set) var remoteQuestion: RemoteQuestion?
+    @Published private(set) var remoteActivity: String?
     /// Tabs whose surface only relays to a holder.
     private var heldTabs: [String: HeldTab] = [:]
     /// Tabs whose surface relays to a holder on a server.
@@ -1080,7 +1088,7 @@ final class AppModel: ObservableObject {
             // the shell has to land.
             let remoteCwd = WorkspaceAddress(workspacePath).remote?.remotePath
             if let remoteCwd { info.remotePath = remoteCwd }
-            let machine = await remoteSessions?.prepare(info, mayAsk: true)
+            let machine = await remoteSessions?.prepare(info, asking: self)
             do {
                 // `cwd` is a *remote* path on purpose — see the note in
                 // `restoreInterruptedTabs`. It is also what the store files as
@@ -1187,7 +1195,7 @@ final class AppModel: ObservableObject {
                     // the remote side is positioned by `info.remotePath` anyway.
                     // The real fix is to stop conflating "where the surface
                     // starts" with "where the tab is", at the Ghostty boundary.
-                    let machine = await remoteSessions?.prepare(info, mayAsk: false)
+                    let machine = await remoteSessions?.prepare(info, asking: nil)
                     sessionID = try await startAndAttachSession(
                         projectID: projectID,
                         transport: "ssh",
@@ -1808,6 +1816,38 @@ final class AppModel: ObservableObject {
         worktreeRemovedNotice = nil
     }
 
+}
+
+extension AppModel: RemoteServerAsking {
+    func mayKeepShells(on server: String, _ probe: RemoteHolder.Probe) async -> Bool? {
+        // One at a time. The tab that comes second is an ordinary one, and the next asks.
+        guard remoteQuestion == nil else { return nil }
+        return await withCheckedContinuation { remoteQuestion = RemoteQuestion(server: server, probe: probe, answer: $0) }
+    }
+
+    func answerRemoteQuestion(_ answer: Bool?) {
+        let question = remoteQuestion
+        remoteQuestion = nil
+        question?.answer.resume(returning: answer)
+    }
+
+    func show(remoteActivity: String?) { self.remoteActivity = remoteActivity }
+    func show(remoteFailure: String) { loadErrorMessage = remoteFailure }
+}
+
+extension AppModel.RemoteQuestion {
+    var title: String { "Keep shells running on \(server)?" }
+
+    var message: String {
+        var text = "CodeSpark will install a small helper (about 2 MB) in your home folder on this server. Your shells there will keep running when you quit CodeSpark or lose the connection."
+        if probe.machine.system == .mac {
+            text += "\n\nThat Mac may ask again for permissions such as folder access, for “CodeSpark Sessions”. It asks on its own screen."
+        }
+        if probe.endsShellsAtLogout {
+            text += "\n\nThis server is set to stop programs when you log out, so shells may still end then."
+        }
+        return text
+    }
 }
 
 extension AppModel: TerminalHostDelegate {

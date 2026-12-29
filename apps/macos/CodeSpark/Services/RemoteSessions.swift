@@ -10,13 +10,24 @@ enum RemoteEnding: String {
     case plain
 }
 
+/// Who can put a question about a server to the user.
+@MainActor
+protocol RemoteServerAsking: AnyObject {
+    /// nil when it was waved away: nothing is remembered, and it is asked again.
+    func mayKeepShells(on server: String, _ probe: RemoteHolder.Probe) async -> Bool?
+    /// Said while a new tab waits for it; nil when it no longer does.
+    func show(remoteActivity: String?)
+    func show(remoteFailure: String)
+}
+
 /// Shells kept on servers, as the model sees them. Unlike local ones they can't be
 /// looked at, so what is known about them is what this Mac wrote down: the ledger.
 @MainActor
 protocol RemoteSessionHolding: AnyObject {
     /// The machine that will keep a new tab's shell, installing what it needs. nil:
-    /// open an ordinary ssh tab. Asks the user about a server only if `mayAsk`.
-    func prepare(_ info: SSHConnectionInfo, mayAsk: Bool) async -> RemoteMachine?
+    /// open an ordinary ssh tab. A server nobody has answered for is asked about,
+    /// if there is someone to ask.
+    func prepare(_ info: SSHConnectionInfo, asking: (any RemoteServerAsking)?) async -> RemoteMachine?
     /// What the surface of a new tab runs. Written in the ledger before it returns.
     func open(_ id: String, on info: SSHConnectionInfo, machine: RemoteMachine, replaying: TerminalSnapshotViewData?) -> String?
     /// The same for a tab whose shell should be there. `folder` is where a new one
@@ -38,7 +49,7 @@ protocol RemoteSessionHolding: AnyObject {
 }
 
 @MainActor
-final class RemoteSessions: RemoteSessionHolding {
+final class RemoteSessions: ObservableObject, RemoteSessionHolding {
     struct Entry: Codable, Equatable {
         /// `ssh://user@host:port/folder`
         var address: String
@@ -62,6 +73,9 @@ final class RemoteSessions: RemoteSessionHolding {
     private var ledger: [String: Entry] { didSet { if ledger != oldValue { save() } } }
     /// Servers seen to have the helper in this run of the app.
     private var ready: [String: RemoteMachine] = [:]
+    /// Servers not to be asked again in this run: they take no key, are not ours to
+    /// run on, or would not take the helper. Each try is a wait before a new tab.
+    private var passedOver: Set<String> = []
     private var preparing: [String: Task<RemoteMachine?, Never>] = [:]
     private var unreachableUntil: [String: Date] = [:]
     private var delivering: Set<String> = []
@@ -96,10 +110,13 @@ final class RemoteSessions: RemoteSessionHolding {
 
     private(set) var answers: [String: [Answer]] {
         get { defaults.data(forKey: StorageKeys.remoteHolderAnswers).flatMap { try? JSONDecoder().decode([String: [Answer]].self, from: $0) } ?? [:] }
-        set { defaults.set(try? JSONEncoder().encode(newValue), forKey: StorageKeys.remoteHolderAnswers) }
+        set {
+            objectWillChange.send()
+            defaults.set(try? JSONEncoder().encode(newValue), forKey: StorageKeys.remoteHolderAnswers)
+        }
     }
 
-    func prepare(_ info: SSHConnectionInfo, mayAsk: Bool) async -> RemoteMachine? {
+    func prepare(_ info: SSHConnectionInfo, asking: (any RemoteServerAsking)?) async -> RemoteMachine? {
         guard defaults.bool(forKey: StorageKeys.keepsShellsRunning) else { return nil }
         let server = Self.server(info)
         // A new tab there is as good a sign as any that it can be reached.
@@ -107,7 +124,7 @@ final class RemoteSessions: RemoteSessionHolding {
         deliverEnds()
         if let machine = ready[server] { return machine }
         if let already = preparing[server] { return await already.value }
-        let task = Task { await self.machineAllowed(on: info) }
+        let task = Task { await self.machine(for: info, asking: asking) }
         preparing[server] = task
         let machine = await task.value
         preparing[server] = nil
@@ -115,12 +132,81 @@ final class RemoteSessions: RemoteSessionHolding {
         return machine
     }
 
-    private func machineAllowed(on info: SSHConnectionInfo) async -> RemoteMachine? {
-        for answer in answers[Self.server(info)] ?? [] where answer.isAllowed {
-            // Also says no when it is another machine that answers.
-            if (try? await holder.install(info, on: answer.machine)) != nil { return answer.machine }
+    private func machine(for info: SSHConnectionInfo, asking: (any RemoteServerAsking)?) async -> RemoteMachine? {
+        let server = Self.server(info)
+        let known = answers[server] ?? []
+        let allowed = known.filter(\.isAllowed)
+        guard known.isEmpty || !allowed.isEmpty, !passedOver.contains(server) else { return nil }
+
+        asking?.show(remoteActivity: "Checking \(server)…")
+        defer { asking?.show(remoteActivity: nil) }
+        var failure: Error?
+        for answer in allowed {
+            // Also fails when it is another machine that answers.
+            do { try await holder.install(info, on: answer.machine); return answer.machine } catch { failure = error }
         }
-        return nil
+        guard let asking else { return nil }
+
+        guard let probe = await holder.probe(info) else {
+            if allowed.isEmpty { passedOver.insert(server) }   // else it is only away for now
+            return nil
+        }
+        if let answer = known.first(where: { $0.machine == probe.machine }) {
+            if answer.isAllowed, let failure { passOver(server, because: failure, telling: asking) }
+            return nil
+        }
+        asking.show(remoteActivity: nil)
+        guard let isAllowed = await asking.mayKeepShells(on: server, probe) else { return nil }
+        if isAllowed {
+            asking.show(remoteActivity: "Installing on \(server)…")
+            do { try await holder.install(info, on: probe.machine) } catch {
+                passOver(server, because: error, telling: asking)
+                return nil
+            }
+        }
+        answers[server, default: []].append(Answer(machine: probe.machine, isAllowed: isAllowed))
+        return isAllowed ? probe.machine : nil
+    }
+
+    private func passOver(_ server: String, because error: Error, telling asking: any RemoteServerAsking) {
+        passedOver.insert(server)
+        asking.show(remoteFailure: "Shells can't be kept running on \(server): \(error.localizedDescription) This tab is an ordinary one.")
+    }
+
+    // MARK: - What Settings does
+
+    func setAllowed(_ isAllowed: Bool, on server: String, machine: RemoteMachine) {
+        guard let index = answers[server]?.firstIndex(where: { $0.machine == machine }) else { return }
+        answers[server]?[index].isAllowed = isAllowed
+        ready[server] = nil
+        passedOver.remove(server)
+    }
+
+    /// How many shells this Mac has running there.
+    func runningCount(on machine: RemoteMachine) -> Int {
+        ledger.values.filter { $0.machine == machine && !$0.isEnding }.count
+    }
+
+    /// Ends this Mac's shells there and takes the helper off. Their tabs close.
+    func removeHelper(from server: String, machine: RemoteMachine) async throws {
+        guard let info = SSHConnectionInfo(uri: "ssh://" + server) else { return }
+        let ids = ledger.filter { $0.value.machine == machine }.map(\.key)
+        try await holder.remove(from: info, machine: machine, ending: ids)
+        ids.forEach { ledger[$0] = nil }
+        drop(machine, from: server)
+    }
+
+    /// For a server that will never answer again: what is owed to it goes too.
+    func forget(_ server: String, machine: RemoteMachine) {
+        ledger = ledger.filter { !($0.value.machine == machine && $0.value.isEnding) }
+        drop(machine, from: server)
+    }
+
+    private func drop(_ machine: RemoteMachine, from server: String) {
+        let left = (answers[server] ?? []).filter { $0.machine != machine }
+        answers[server] = left.isEmpty ? nil : left
+        ready[server] = nil
+        passedOver.remove(server)
     }
 
     // MARK: - Tabs

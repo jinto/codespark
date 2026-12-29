@@ -382,7 +382,22 @@ libghostty는 `resources_dir`이 있으면 **무조건** `TERM=xterm-ghostty`를
 - **탭 닫기 = 셸 끝, 앱 종료 = 셸 유지.** 메모리를 돌려받는 길은 Quit and End All Sessions다. holder 자체는 쉬는 탭 하나에 약 1MB, 스크롤백이 가득 차면 약 12MB이다.
 - **스토어 하나에 앱 하나**(`StoreLock`). 두 번째 앱은 첫 번째의 `live` 행을 중단으로 바꾸고 자기 것으로 복원한다. 잠금은 SQLite를 열기 전에 쥐고, 스토어는 `App.init`에서 연다 — `StateObject` 클로저 안에서 `exit`하면 AttributeGraph가 abort한다.
 - **테스트 세 겹**: `SessionHolder/test.sh`(진짜 pty, 새니타이저), `HeldTabTests`(가짜 holder), `scripts/session-holder-e2e.py`(진짜 앱, pre-push). E2E는 bundle id를 바꾼 앱 사본으로 돈다 — `CFFIXED_USER_HOME`으로는 defaults가 격리되지 않고, 한 번 개발판의 선택을 덮어썼다. 돌고 있는 앱의 스토어를 직접 읽지 말 것: 읽기 잠금이 앱의 쓰기를 실패시킨다.
-- **알려진 한계**: 재부팅·로그아웃이면 셸이 죽는다고 본다. ssh·명령 탭은 해당 없음. `ESC 7`로 저장한 커서와 kitty 스택의 아래 단계는 옮기지 않는다. 같은 사용자로 도는 다른 프로그램은 소켓으로 입력할 수 있다(tmux와 같은 모델로 안다).
+- **알려진 한계**: 재부팅·로그아웃이면 셸이 죽는다고 본다. 명령 탭은 해당 없음(ssh 탭은 아래). `ESC 7`로 저장한 커서와 kitty 스택의 아래 단계는 옮기지 않는다. 같은 사용자로 도는 다른 프로그램은 소켓으로 입력할 수 있다(tmux와 같은 모델로 안다).
+
+### 서버의 셸 (원격 holder)
+
+허락한 서버의 ssh 탭은 `표면 ↔ remote(이 Mac) ↔ ssh -T ↔ open --remote ↔ 소켓 ↔ holder ↔ pty ↔ 셸`이다. 설계와 실측은 `intent/2026-12-29-remote-session-holder/`, 두 끝이 나누는 말은 `SessionHolder/wire.h`.
+
+- **끝난 이유는 서버 쪽이 말로 한다. 종료 코드로 추측하지 말 것.** 시작 파일이나 강제 명령이 낸 코드를 "셸이 끝났다"로 읽으면 도는 셸의 탭이 닫힌다. 앱은 `remote`가 남긴 `<id>.ended`(`ended`/`closed`/`plain`)로만 안다.
+- **조용히 끊긴 연결은 프로그램을 멈춰 세운다**(실측: 약 2MB 뒤 정지). 그래서 양쪽이 5초마다 신호를 보내고, holder는 15초 조용한 화면을 뗀다. 입력이 밀려 우리가 안 읽는 동안은 세지 않는다.
+- **붙었던 탭은 묻지 않고 새 셸을 열지 않는다.** 서버가 "그런 셸 없음"이라고 말한 경우만 예외다. 연결 실패, 다른 기계, 다른 버전은 모두 기다린다.
+- **ssh가 물을 수 있는 동안 `remote`는 터미널을 읽지 않는다.** 같이 읽으면 비밀번호가 샌다. 저절로 다시 붙을 때는 `BatchMode`에 `ControlPath=none`이다.
+- **앱이 만드는 ssh 명령에는 `"$@"`가 `--` 앞에 있어야 한다.** `remote`가 더하는 옵션의 자리다.
+- **다시 붙은 표면에는 `CAN`과 `ESC c`를 먼저 보낸다.** holder의 그림은 새 터미널을 가정한다.
+- **장부는 스토어별 소켓 폴더의 `remote.json`이다.** UserDefaults에 두면 사본 스토어로 띄운 앱이 진짜 앱의 셸을 끝낸다. 서버별 대답만 UserDefaults다.
+- **holder의 HUP**: holder는 HUP을 무시하고 자식이 잠깐 그것을 물려받는다. fork 앞뒤로 막아 두지 않으면 열자마자 닫은 탭이 5초 뒤에야 끝난다.
+- **Linux 빌드는 `SessionHolder/linux.sh`**(zig cc, 정적 musl). prefix와 캐시를 CPU마다 따로 둔다 — `.a` 이름이 같아 macOS용을 덮는다.
+- **테스트**: `test_holder.c`(서버 쪽), `test_remote.c`(이 Mac 쪽, 가짜 ssh), `RemoteHolderTests`(진짜 셸을 거친 설치), `RemoteSessionsTests`(장부와 모델), `scripts/remote-session-e2e.py`(진짜 앱, 전용 sshd). E2E의 서버 홈은 짧아야 한다: 소켓 경로가 104바이트다.
 
 ## Remote Folder Picker
 

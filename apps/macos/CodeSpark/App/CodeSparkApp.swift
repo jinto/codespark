@@ -162,7 +162,7 @@ struct CodeSparkApp: App {
         }
 
         Settings {
-            SettingsView()
+            SettingsView(remote: model.remoteSessions as? RemoteSessions)
         }
     }
 

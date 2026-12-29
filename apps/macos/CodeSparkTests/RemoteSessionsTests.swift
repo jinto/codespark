@@ -16,7 +16,12 @@ final class RemoteTabTests: XCTestCase {
         private(set) var ended: [String] = []
         private(set) var finished: [Bool] = []
 
-        func prepare(_ info: SSHConnectionInfo, mayAsk: Bool) async -> RemoteMachine? { asked.append(mayAsk); return machine }
+        func prepare(_ info: SSHConnectionInfo, asking: (any RemoteServerAsking)?) async -> RemoteMachine? {
+            asked.append(asking != nil)
+            if let question, let asking { return await asking.mayKeepShells(on: "box", question) == true ? machine : nil }
+            return machine
+        }
+        var question: RemoteHolder.Probe?
         func open(_ id: String, on info: SSHConnectionInfo, machine: RemoteMachine, replaying: TerminalSnapshotViewData?) -> String? {
             guard canStart else { return nil }
             runningIDs.insert(id); replayed.append(replaying)
@@ -101,6 +106,27 @@ final class RemoteTabTests: XCTestCase {
     func test_a_remote_tab_is_not_judged_by_its_processes() async throws {
         let (model, id) = try await openTab()
         XCTAssertNil(model.shellPID(of: id))
+    }
+
+    func test_the_question_waits_and_the_tab_opens_where_it_was_asked_for() async throws {
+        remote.machine = machine
+        remote.question = RemoteHolder.Probe(machine: RemoteMachine(id: "m", system: .mac), endsShellsAtLogout: true)
+        let model = model()
+        await model.load()
+        let opening = Task { await model.newSession() }
+        await settle { model.remoteQuestion != nil }
+        XCTAssertEqual(model.remoteQuestion?.title, "Keep shells running on box?")
+        XCTAssertTrue(model.remoteQuestion?.message.contains("on its own screen") == true)
+        XCTAssertTrue(model.remoteQuestion?.message.contains("log out") == true)
+        XCTAssertTrue(hosts.isEmpty, "a shell was started before the answer")
+        await model.selectProject(id: nil)
+        model.answerRemoteQuestion(true)
+        await opening.value
+        XCTAssertNil(model.remoteQuestion)
+        XCTAssertEqual(core.startedSessions.count, 1)
+        XCTAssertEqual(hosts.count, 1)
+        XCTAssertTrue(model.liveSessions.isEmpty, "it landed on the screen the user had moved to")
+        model.answerRemoteQuestion(false)   // a second click as it closes
     }
 
     // MARK: - The next launch
@@ -219,6 +245,30 @@ final class RemoteSessionsTests: XCTestCase {
     private let machine = RemoteMachine(id: "m1", system: .linuxX86)
     private var defaults: UserDefaults!
     private var suite = ""
+    private let user = User()
+
+    @MainActor
+    private final class User: RemoteServerAsking {
+        var answer: Bool?
+        var questions: [String] = [], activity: [String?] = [], failures: [String] = []
+        func mayKeepShells(on server: String, _ probe: RemoteHolder.Probe) async -> Bool? { questions.append("\(server) \(probe.machine.id)"); return answer }
+        func show(remoteActivity: String?) { activity.append(remoteActivity) }
+        func show(remoteFailure: String) { failures.append(remoteFailure) }
+    }
+
+    /// A Linux server that takes the helper, or fails to with `failing`.
+    private func linux(_ id: String = "m1", failing: String? = nil) throws {
+        try server("""
+            script=$(tail -1 \(home.path)/asked | sed 's/.* //' | base64 -d)
+            printf '\\n__CODESPARK_ANSWER__ '
+            case "$script" in
+              *'answer probe'*) printf 'probe\\nLinux\\nx86_64\\n\(id)\\nfits\\nKillUserProcesses=yes\\n';;
+              *"= '\(id)' ]"*'answer missing'*) echo missing;;
+              *"= '\(id)' ]"*) cat > /dev/null; \(failing.map { "printf 'failed\\n\($0)\\n'" } ?? "echo installed");;
+              *) echo machine;;
+            esac
+            """)
+    }
 
     override func setUpWithError() throws {
         home = URL(fileURLWithPath: "/tmp/csrs-\(UUID().uuidString.prefix(6))")
@@ -342,23 +392,137 @@ final class RemoteSessionsTests: XCTestCase {
 
     func test_nothing_is_prepared_with_the_setting_off_or_nobodys_leave() async throws {
         let sessions = try sessions()
-        let unasked = await sessions.prepare(info, mayAsk: false)
+        let unasked = await sessions.prepare(info, asking: nil)
         XCTAssertNil(unasked)
         defaults.set(false, forKey: StorageKeys.keepsShellsRunning)
-        let off = await sessions.prepare(info, mayAsk: true)
+        let off = await sessions.prepare(info, asking: user)
         XCTAssertNil(off)
         XCTAssertEqual(asked.count, 0)
+    }
+
+    func test_a_server_is_asked_about_once_and_the_answer_is_kept() async throws {
+        try linux()
+        user.answer = true
+        let first = try await sessions().prepare(info, asking: user)
+        XCTAssertEqual(first, machine)
+        XCTAssertEqual(user.questions, ["me@box m1"])
+        XCTAssertEqual(user.activity, ["Checking me@box…", nil, "Installing on me@box…", nil])
+        let nextRun = try await sessions().prepare(info, asking: user)
+        XCTAssertEqual(nextRun, machine)
+        XCTAssertEqual(user.questions.count, 1)
+    }
+
+    func test_a_no_is_kept_and_costs_no_trip() async throws {
+        try linux()
+        user.answer = false
+        let first = try await sessions().prepare(info, asking: user)
+        XCTAssertNil(first)
+        let trips = asked.count
+        let nextRun = try await sessions().prepare(info, asking: user)
+        XCTAssertNil(nextRun)
+        XCTAssertEqual(user.questions.count, 1)
+        XCTAssertEqual(asked.count, trips)
+    }
+
+    func test_waving_it_away_is_not_an_answer() async throws {
+        try linux()
+        let sessions = try sessions()
+        for _ in 0..<2 { _ = await sessions.prepare(info, asking: user) }
+        XCTAssertEqual(user.questions.count, 2)
+        XCTAssertTrue(sessions.answers.isEmpty)
+    }
+
+    func test_two_tabs_at_once_ask_once() async throws {
+        try linux()
+        user.answer = true
+        let sessions = try sessions()
+        async let one = sessions.prepare(info, asking: user)
+        async let two = sessions.prepare(info, asking: user)
+        let both = await [one, two]
+        XCTAssertEqual(both, [machine, machine])
+        XCTAssertEqual(user.questions.count, 1)
+    }
+
+    func test_a_server_without_a_key_is_neither_asked_about_nor_waited_for_again() async throws {
+        let sessions = try sessions()
+        for _ in 0..<2 { _ = await sessions.prepare(info, asking: user) }
+        XCTAssertEqual(user.questions, [])
+        XCTAssertEqual(asked.count, 1)
+    }
+
+    func test_another_machine_at_an_allowed_address_is_asked_about() async throws {
+        try linux()
+        user.answer = true
+        _ = try await sessions().prepare(info, asking: user)
+        try linux("m2")
+        let other = try await sessions().prepare(info, asking: user)
+        XCTAssertEqual(other?.id, "m2")
+        XCTAssertEqual(user.questions, ["me@box m1", "me@box m2"])
+        let settled = try sessions()
+        XCTAssertEqual(settled.answers["me@box"]?.map(\.machine.id), ["m1", "m2"])
+        _ = await settled.prepare(info, asking: user)
+        XCTAssertEqual(user.questions.count, 2, "once per machine")
+    }
+
+    func test_a_failed_install_is_told_once_and_not_remembered() async throws {
+        try linux(failing: "No space left.")
+        user.answer = true
+        let sessions = try sessions()
+        for _ in 0..<2 {
+            let machine = await sessions.prepare(info, asking: user)
+            XCTAssertNil(machine)
+        }
+        XCTAssertEqual(user.failures.count, 1)
+        XCTAssertTrue(user.failures[0].contains("No space left."), user.failures[0])
+        XCTAssertTrue(sessions.answers.isEmpty)
+        XCTAssertNil(user.activity.last!, "the strip stays up")
+    }
+
+    func test_settings_change_and_forget_an_answer() async throws {
+        try linux()
+        user.answer = true
+        let sessions = try sessions()
+        _ = await sessions.prepare(info, asking: user)
+        sessions.setAllowed(false, on: "me@box", machine: machine)
+        let refused = await sessions.prepare(info, asking: user)
+        XCTAssertNil(refused)
+        for id in ["alive", "owed"] { _ = sessions.open(id, on: info, machine: machine, replaying: nil) }
+        try server("exit 255")
+        sessions.end("owed")
+        sessions.forget("me@box", machine: machine)
+        XCTAssertTrue(sessions.answers.isEmpty)
+        XCTAssertEqual(sessions.running(), ["alive"], "forgetting a server ends nothing")
+        let trips = asked.count
+        sessions.deliverEnds()
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertLessThanOrEqual(asked.count, trips + 1)
+    }
+
+    func test_removing_clears_the_books_only_when_the_server_did_it() async throws {
+        try linux()
+        user.answer = true
+        let sessions = try sessions()
+        _ = await sessions.prepare(info, asking: user)
+        _ = sessions.open("a", on: info, machine: machine, replaying: nil)
+        XCTAssertEqual(sessions.runningCount(on: machine), 1)
+        try server("printf '\\n__CODESPARK_ANSWER__ foreign\\n'")
+        do { try await sessions.removeHelper(from: "me@box", machine: machine); XCTFail("removed") } catch {}
+        XCTAssertEqual(sessions.running(), ["a"])
+        try server("printf '\\n__CODESPARK_ANSWER__ removed\\n'")
+        try await sessions.removeHelper(from: "me@box", machine: machine)
+        XCTAssertEqual(sessions.running(), [])
+        XCTAssertTrue(sessions.answers.isEmpty)
     }
 
     func test_an_allowed_server_is_checked_once_per_run() async throws {
         try server("printf '\\n__CODESPARK_ANSWER__ there\\n'")
         defaults.set(try JSONEncoder().encode(["me@box": [RemoteSessions.Answer(machine: machine, isAllowed: true)]]), forKey: StorageKeys.remoteHolderAnswers)
         let sessions = try sessions()
-        async let one = sessions.prepare(info, mayAsk: true)
-        async let two = sessions.prepare(info, mayAsk: false)
+        async let one = sessions.prepare(info, asking: user)
+        async let two = sessions.prepare(info, asking: nil)
         let both = await [one, two]
         XCTAssertEqual(both, [machine, machine])
-        let later = await sessions.prepare(info, mayAsk: true)
+        let later = await sessions.prepare(info, asking: user)
         XCTAssertEqual(later, machine)
         XCTAssertEqual(asked.count, 1)
     }

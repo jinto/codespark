@@ -30,6 +30,21 @@ struct MainContentView: View {
                     Divider().background(AppTheme.divider)
                 }
 
+                if let activity = model.remoteActivity {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small).scaleEffect(0.6).frame(width: 12, height: 12)
+                        Text(activity)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("remoteActivity")
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(AppTheme.surfaceBackground)
+                    Divider().background(AppTheme.divider)
+                }
+
                 if let notice = model.worktreeRemovedNoticeOnScreen {
                     worktreeRemovedBanner(notice)
                     Divider().background(AppTheme.divider)
@@ -104,6 +119,15 @@ struct MainContentView: View {
         } message: {
             Text("\(model.straySessionIDs.count) left from an earlier run. Ending them stops whatever is running in them.")
         }
+        .alert(model.remoteQuestion?.title ?? "",
+               isPresented: Binding(get: { model.remoteQuestion != nil },
+                                    set: { _ in }),   // the buttons answer; this may come before them
+               presenting: model.remoteQuestion) { _ in
+            Button("Install") { model.answerRemoteQuestion(true) }
+            Button("Not on This Server") { model.answerRemoteQuestion(false) }
+            // Escape, and the only answer that is not remembered.
+            Button("Not Now", role: .cancel) { model.answerRemoteQuestion(nil) }
+        } message: { Text($0.message) }
         .alert("Close session?", isPresented: $showCloseSessionAlert) {
             Button("Close", role: .destructive) {
                 if let id = model.pendingCloseSessionID {
