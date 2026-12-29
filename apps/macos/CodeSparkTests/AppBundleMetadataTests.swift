@@ -84,6 +84,25 @@ final class AppBundleMetadataTests: XCTestCase {
                       "no ghostty/shell-integration in the bundle — cwd tracking silently dies")
     }
 
+    /// What gets installed on servers. An archive for the wrong CPU would look fine
+    /// here and fail there, so read the ELF header: byte 18 is the machine.
+    func test_bundle_ships_a_session_holder_for_each_linux_cpu() throws {
+        for (cpu, machine) in [("x86_64", UInt8(0x3E)), ("aarch64", UInt8(0xB7))] {
+            let archive = resources.appendingPathComponent("linux/codespark-sessions-\(cpu).tar.gz")
+            let tar = Process()
+            let output = Pipe()
+            tar.executableURL = URL(fileURLWithPath: "/usr/bin/tar")
+            tar.arguments = ["-xOzf", archive.path, "codespark-sessions"]
+            tar.standardOutput = output
+            try tar.run()
+            let program = output.fileHandleForReading.readDataToEndOfFile()
+            tar.waitUntilExit()
+            XCTAssertEqual(tar.terminationStatus, 0, "no usable \(archive.lastPathComponent) in the bundle")
+            XCTAssertEqual(Array(program.prefix(4)), [0x7F] + Array("ELF".utf8))
+            XCTAssertEqual(program.dropFirst(18).first, machine, "\(cpu)")
+        }
+    }
+
     /// The integration we ship must be one that strips control bytes from the
     /// directory name before printing OSC 7. Older ones (Ghostty before 1.4.0)
     /// let a name carrying BEL + `ESC ]52` end the report early and write the

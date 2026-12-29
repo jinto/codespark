@@ -64,12 +64,14 @@
 - 앱을 켜며 처음 붙는 탭은 한 번 붙을 때까지 "새로 붙기"로 시도한다. 새 표는 아직 주인이 아니어서, 저절로 다시 붙기로 시도하면 "다른 화면이 가져갔다"는 답을 듣는다.
 
 ## C. 빌드와 CI
-- [ ] `apps/macos/SessionHolder/linux.sh`: Linux x86_64·arm64의 `libghostty-vt.a`를 만들고 `zig cc`로 정적 실행 파일을 만들어 `tar.gz`로 싼다. **설치 위치와 캐시를 CPU마다 따로 둔다.** 같은 이름이라 macOS용 `.a`를 덮는다. 입력이 그대로면 바로 끝난다.
-- [ ] `build-ghostty.sh`, `bundle.sh`, `release.yml`이 부른다. `release.yml`은 지금 zig를 따로 부르므로 단계를 하나 더하고, macOS holder 테스트는 그 **뒤에** 돌린다.
-- [ ] 앱의 Resources에 넣는다. 없으면 빌드가 실패한다. `AppBundleMetadataTests`가 두 파일의 CPU를 확인한다. `ReleaseWorkflowTests`의 zig 검사에 새 스크립트를 더한다.
-- [ ] CI: `ubuntu-latest`와 `ubuntu-24.04-arm`에서 `test.sh`. 릴리스 작업은 이것이 초록이어야 시작한다.
-- [ ] CI: 손으로 누르면 서명과 공증까지만 하고 릴리스하지 않는 실행. ELF가 든 앱을 공증이 받는지 태그 전에 안다.
+- [x] `apps/macos/SessionHolder/linux.sh`: Linux x86_64·arm64의 `libghostty-vt.a`를 만들고 `zig cc`로 정적 실행 파일을 만들어 `tar.gz`로 싼다. **설치 위치와 캐시를 CPU마다 따로 둔다.** 같은 이름이라 macOS용 `.a`를 덮는다. 입력이 그대로면 바로 끝난다.
+- [x] `build-ghostty.sh`, `bundle.sh`, `release.yml`이 부른다. `release.yml`은 지금 zig를 따로 부르므로 단계를 하나 더하고, macOS holder 테스트는 그 **뒤에** 돌린다.
+- [x] 앱의 Resources에 넣는다. 없으면 빌드가 실패한다. `AppBundleMetadataTests`가 두 파일의 CPU를 확인한다. `ReleaseWorkflowTests`의 zig 검사에 새 스크립트를 더한다.
+- [ ] (작성함, 아직 돌리지 않음) CI: `ubuntu-latest`와 `ubuntu-24.04-arm`에서 `test.sh`. 릴리스 작업은 이것이 초록이어야 시작한다.
+- [ ] (작성함, 아직 돌리지 않음) CI: 손으로 누르면 서명과 공증까지만 하고 릴리스하지 않는 실행. ELF가 든 앱을 공증이 받는지 태그 전에 안다.
   → verify: 바뀐 것이 없을 때 앱 빌드가 1초 넘게 느려지지 않는다. Release 앱의 크기 증가를 잰다. CI 두 항목은 push해야 돈다. **push와 실행은 그때 허락을 받는다.**
+
+**한 것(2026-12-30)**: 처음 65초, 그대로면 0.04초. 압축한 파일 둘이 1.9MB. 같은 입력이면 같은 바이트가 나온다(서버의 설치 폴더 이름이 이 내용의 해시다). macOS용 `.a`는 바뀌지 않는다. **Linux에서 실행하는 것은 CI를 돌릴 때까지 확인되지 않은 채다.**
 
 ## D. 서버에 설치하기 (`RemoteHolder.swift`)
 - [ ] 원격 명령 만들기: 기존 `RemoteShell.posixCommand`. 자기 버전의 실행 파일을 찾고, 없으면 다른 버전을 찾고, 그것도 없으면 "실패"라고 말한다. 기계 id가 기대와 다르면 아무것도 하지 않고 그렇게 말한다. 새 셸이면 폴더로 먼저 가 본다. 폴더는 위쪽까지 만들고 0700을 준다. 셸을 시작하는 부분은 기존 `remoteCommand`를 그대로 쓴다.

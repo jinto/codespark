@@ -146,15 +146,20 @@ final class ReleaseWorkflowTests: XCTestCase {
 
         XCTAssertEqual(try minimumZig("libs/workspace-core/build.zig.zon"), ghostty,
                        "workspace-core의 minimum_zig_version이 고정된 Ghostty와 다르다")
-        XCTAssertTrue(
-            try contents(".github/workflows/release.yml").contains("version: \(ghostty)"),
-            "release.yml의 setup-zig가 고정된 Ghostty의 zig(\(ghostty))가 아니다")
+        let setups = try contents(".github/workflows/release.yml")
+            .components(separatedBy: "mlugg/setup-zig@").dropFirst()
+        XCTAssertEqual(setups.count, 2)
+        for setup in setups {
+            XCTAssertTrue(setup.prefix(500).contains("version: \(ghostty)\n"),
+                          "release.yml의 setup-zig가 고정된 Ghostty의 zig(\(ghostty))가 아니다")
+        }
 
         // PATH의 `zig`는 brew가 올리는 대로 움직인다. 세 호출부 모두 버전이 박힌
         // keg 경로를 PATH보다 먼저 본다.
         let keg = "/opt/homebrew/opt/zig@\(ghostty.split(separator: ".").prefix(2).joined(separator: "."))/bin/zig"
         for caller in [".githooks/pre-commit",
                        "scripts/build-ghostty.sh",
+                       "apps/macos/SessionHolder/linux.sh",
                        "apps/macos/project.yml",
                        "apps/macos/CodeSpark.xcodeproj/project.pbxproj"] {
             let text = try contents(caller)
@@ -200,6 +205,18 @@ final class ReleaseWorkflowTests: XCTestCase {
             `RemoteShell.quoted` / `RemoteShell.pathExpression`을 쓸 것 — 사본이 갈라지면
             한쪽만 고쳐놓고 고쳤다고 믿게 된다.
             """)
+    }
+
+    /// 손으로 돌린 실행은 서명과 공증까지만 본다. 태그가 아닌데 릴리즈를 만들면 안 되고,
+    /// 서버에 설치되는 프로그램은 두 CPU의 Linux에서 시험을 통과해야 나간다.
+    func test_only_a_tag_publishes_and_only_after_linux_passed() throws {
+        let workflow = try contents(".github/workflows/release.yml")
+        XCTAssertTrue(workflow.contains("  build:\n    needs: linux\n"))
+        XCTAssertTrue(workflow.contains("[ubuntu-latest, ubuntu-24.04-arm]"))
+        for step in ["Create DMG", "Upload to GitHub Release"] {
+            XCTAssertTrue(workflow.contains("- name: \(step)\n        if: github.ref_type == 'tag'\n"),
+                          "\(step)이 태그가 아닌 실행에서도 돈다")
+        }
     }
 
     /// 두 겹이 함께여야 한다. `create-dmg … || true`가 실패를 삼키고,

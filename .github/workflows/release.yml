@@ -3,12 +3,36 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # By hand: everything up to a signed and notarized app, and no release.
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
+  # The program the app installs on servers, on both CPUs it is built for.
+  linux:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.0
+      - name: Fetch the pinned ghostty
+        run: |
+          git init vendor/ghostty
+          git -C vendor/ghostty remote add origin https://github.com/ghostty-org/ghostty.git
+          git -C vendor/ghostty fetch --depth 1 origin "$(cat .ghostty-version)"
+          git -C vendor/ghostty checkout FETCH_HEAD
+      - name: Test the session holder
+        run: apps/macos/SessionHolder/test.sh
+
   build:
+    needs: linux
     # macos-15 never got a runner for v1.6.3: three attempts over two days.
     runs-on: macos-26
     env:
@@ -60,6 +84,10 @@ jobs:
         # After GhosttyKit: it links the libghostty-vt.a that build leaves behind.
         run: apps/macos/SessionHolder/test.sh
 
+      - name: Build the session holder for Linux servers
+        # The app build would do it too; here its log is its own.
+        run: apps/macos/SessionHolder/linux.sh
+
       - name: Setup signing keychain
         env:
           CERT_BASE64: ${{ secrets.DEVELOPER_ID_CERT_BASE64 }}
@@ -76,12 +104,14 @@ jobs:
 
       - name: Build Release
         run: |
+          VERSION=0.0.0
+          [ "$GITHUB_REF_TYPE" != tag ] || VERSION="${GITHUB_REF_NAME#v}"
           xcodebuild -project apps/macos/CodeSpark.xcodeproj \
             -scheme CodeSpark \
             -configuration Release \
             -derivedDataPath build \
             -destination "platform=macOS,arch=arm64" \
-            MARKETING_VERSION="${GITHUB_REF_NAME#v}" \
+            MARKETING_VERSION="$VERSION" \
             CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}" \
             CODE_SIGN_IDENTITY="Developer ID Application: JAE KWON PARK (QN9P7KSSMU)" \
             CODE_SIGNING_REQUIRED=YES \
@@ -140,6 +170,7 @@ jobs:
           xcrun stapler staple "$APP_PATH"
 
       - name: Create DMG
+        if: github.ref_type == 'tag'
         run: |
           brew install create-dmg
           APP_PATH="build/Build/Products/Release/CodeSpark.app"
@@ -156,6 +187,7 @@ jobs:
             "$APP_PATH"
 
       - name: Upload to GitHub Release
+        if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v3
         with:
           files: CodeSpark-*.dmg

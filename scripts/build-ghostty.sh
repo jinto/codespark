@@ -30,6 +30,8 @@ cd "$GHOSTTY_DIR"
 # ReleaseFast is not optional: a debug GhosttyKit ships a ~100x slower
 # allocator, which reads as the app being broken rather than slow.
 "$ZIG" build -Doptimize=ReleaseFast -Demit-xcframework=true
+echo "Building the session holder for Linux servers..."
+ZIG="$ZIG" "$ROOT_DIR/apps/macos/SessionHolder/linux.sh"
 
 if [ -d "$XCFRAMEWORK_OUT" ]; then
     echo "Build succeeded: $XCFRAMEWORK_OUT"

@@ -36,6 +36,13 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
+# For servers that run Linux; one that is a Mac gets the bundle above.
+./linux.sh
+LINUX="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/linux"
+rm -rf "$LINUX"
+mkdir -p "$LINUX"
+cp "$GHOSTTY"/zig-out-linux/codespark-sessions-{x86_64,aarch64}.tar.gz "$LINUX/"
+
 # Inside out: the app is signed after its build phases and seals this in.
 # shellcheck disable=SC2086
 codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" ${OTHER_CODE_SIGN_FLAGS:-} "$APP"
