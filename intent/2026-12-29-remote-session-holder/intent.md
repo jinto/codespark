@@ -1,8 +1,8 @@
 # Intent: 원격 셸도 산다 (remote session holder)
 
 - Date: 2026-12-29
-- Status: draft
-- Next: spec.md (승인 뒤)
+- Status: approved (2026-12-29, 결정 1은 서버마다 묻기, 2·3은 제안대로, 4는 coin-dataset)
+- Next: spec.md
 - 앞선 작업: `intent/2026-12-23-session-holder/` (로컬 탭, v1.7.0)
 
 ## Problem
