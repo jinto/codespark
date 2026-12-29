@@ -5,12 +5,15 @@
 //       one if there is none. --attach-only never starts one.
 //   open --remote <directory> <id>
 //       the same for a screen on another machine: sshd runs it on two pipes. A
-//       new shell runs the script in $CODESPARK_START.
+//       new shell runs the script in $CODESPARK_START; $CODESPARK_FAILED is the
+//       reason, if there is one, that it can't be started.
 //   end <directory> <id>...
 //       ends these shells and prints each id once its holder is gone. An id that
 //       was ended never gets a shell again.
 //   list <directory>
 //       the ids of the shells alive here.
+//   try <directory>
+//       holds a shell from beginning to end, to see that it can be done here.
 //   hold [--remote] <directory> <id> [-- command...]
 //       the holder itself. Only `open` runs it.
 //
@@ -762,6 +765,8 @@ static int open_remote(const char *directory, const char *id) {
         hello = NULL;
         continue;
       }
+      const char *failed = getenv("CODESPARK_FAILED");
+      if (failed && *failed) quit(1, "%s", failed);
       if (now() >= next_start && (!started || waitpid(started, NULL, WNOHANG))) {
         link_agent(agent);
         started = start_holder(directory, id, NULL);
@@ -771,6 +776,46 @@ static int open_remote(const char *directory, const char *id) {
     usleep(10000);
   }
   quit(1, "the session holder does not answer");
+}
+
+/// A home may not run programs, lock files or hold sockets. Only doing it tells.
+static int try_shell(const char *directory) {
+  char id[32], said[4096] = "";
+  int in[2], out[2];
+  snprintf(id, sizeof id, "try-%d", (int)getpid());
+  set_paths(directory, id);
+  if (pipe(in) || pipe(out)) fail("pipe");
+  setenv("CODESPARK_START", "echo it-$((40 + 2))-works", 1);
+  pid_t opener = fork();
+  if (opener < 0) fail("fork");
+  if (!opener) {
+    dup2(in[0], 0); dup2(out[1], 1);
+    close(in[0]); close(in[1]); close(out[0]); close(out[1]);
+    execl(own_path(), own_path(), "open", "--remote", directory, id, (char *)NULL);
+    _exit(127);
+  }
+  close(in[0]); close(out[1]);
+  signal(SIGPIPE, SIG_IGN);
+  uint8_t hello[HELLO] = {REVISION, 'n', 0, 24, 0, 80};
+  write_frame(in[1], 'H', hello, sizeof hello);
+  size_t have = 0;
+  double deadline = now() + 10;
+  while (have < sizeof said - 1 && now() < deadline) {
+    struct pollfd f = {.fd = out[0], .events = POLLIN};
+    if (poll(&f, 1, 100) <= 0) continue;
+    ssize_t n = read(out[0], said + have, sizeof said - 1 - have);
+    if (n <= 0) break;
+    for (ssize_t i = 0; i < n; i++) if (!said[have + (size_t)i]) said[have + (size_t)i] = ' ';
+    have += (size_t)n;
+  }
+  kill(opener, SIGKILL);
+  waitpid(opener, NULL, 0);
+  bool works = strstr(said, "it-42-works") && has_note("exited");
+  if (!works) {
+    fprintf(stderr, "a shell could not be kept here\n");
+    leave_note("closed");   // whatever is still coming up finds it
+  } else unlink(note_path("exited"));
+  return works ? 0 : 1;
 }
 
 /// Never by pid: it may have become anyone's. Not confirmed means failed.
@@ -828,6 +873,7 @@ int main(int count, char **arguments) {
   if (count == 5 && !strcmp(a[0], "open") && !strcmp(a[1], "--remote")) return open_remote(a[2], a[3]);
   if (count > 3 && !strcmp(a[0], "end")) return end_shells(a[1], a + 2);
   if (count == 3 && !strcmp(a[0], "list")) return list_shells(a[1]);
+  if (count == 3 && !strcmp(a[0], "try")) return try_shell(a[1]);
   if (count > 1 && (holds || !strcmp(*a, "open"))) {
     a++;
     if (!holds && *a && !strcmp(*a, "--attach-only")) { attach_only = true; a++; }
@@ -838,6 +884,6 @@ int main(int count, char **arguments) {
       return holds ? hold(command) : relay(a[0], a[1], attach_only, command);
     }
   }
-  fprintf(stderr, "usage: open [--attach-only | --remote] <directory> <id> [-- command...]\n       end <directory> <id>...\n       list <directory>\n");
+  fprintf(stderr, "usage: open [--attach-only | --remote] <directory> <id> [-- command...]\n       end <directory> <id>...\n       list | try <directory>\n");
   return 2;
 }

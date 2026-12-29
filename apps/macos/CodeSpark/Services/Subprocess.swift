@@ -51,13 +51,20 @@ enum Subprocess {
         _ executable: String,
         _ arguments: [String],
         timeout: TimeInterval,
-        currentDirectory: String? = nil
+        currentDirectory: String? = nil,
+        input: URL? = nil
     ) async throws -> Result {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         if let currentDirectory {
             process.currentDirectoryURL = URL(fileURLWithPath: currentDirectory)
+        }
+
+        if let input {
+            do { process.standardInput = try FileHandle(forReadingFrom: input) } catch {
+                throw Failure.couldNotLaunch(error.localizedDescription)
+            }
         }
 
         let out = Pipe(), err = Pipe()

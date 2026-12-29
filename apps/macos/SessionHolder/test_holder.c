@@ -297,6 +297,10 @@ static void test_remote_list(void) {
   double t = now(); CHECK(tool("end", "one", "two", said, sizeof said) == 0 && strstr(said, "one\n") && strstr(said, "two\n"), "said %s", said); CHECK(now() - t < 3, "took %.1fs", now() - t); CHECK(tool("list", NULL, NULL, said, sizeof said) == 0 && !*said, "still lists %s", said); far_drop(f); far_drop(g); tidy();
   char kept[80]; snprintf(kept, sizeof kept, "%s", dir); snprintf(dir, sizeof dir, "/nonexistent/x"); CHECK(far_ask("id", 'n', 'x') == 'F', "no reason given"); snprintf(dir, sizeof dir, "%s", kept);
 }
+static void test_remote_try(void) {
+  char said[256]; CHECK(tool("try", NULL, NULL, said, sizeof said) == 0, "does not work here"); CHECK(rmdir(dir) == 0, "left something behind"); mkdir(dir, 0700);
+  setenv("CODESPARK_FAILED", "no such folder", 1); char a; Far *f = far_open("cd", 'n', 'x', "sleep 30", "", &a); CHECK(a == 'F' && f->length == 14 && !memcmp(f->body, "no such folder", 14), "answer %c", a); far_drop(f); CHECK(tool("try", NULL, NULL, said, sizeof said) == 1, "said it works"); tidy(); unsetenv("CODESPARK_FAILED");
+}
 static void test_remote_old_notes(void) {
   far_end("old"); far_end("new"); struct timeval long_ago[2] = {{.tv_sec = time(NULL) - 31 * 86400}, {.tv_sec = time(NULL) - 31 * 86400}}; utimes(path("old.closed"), long_ago); CHECK(far_ask("other", 'a', 'x') == 'N', "answer"); CHECK(!exists("old.closed") && exists("new.closed"), "swept the wrong ones"); tidy();
 }
@@ -306,7 +310,7 @@ int main(int argc, char **argv) {
   struct { const char *n; void (*f)(void); } t[] = {
 #define T(f) {#f, test_##f}
     T(survives), T(exit), T(exits_at_once), T(background_job), T(many_at_once), T(big_paste), T(paste_into_echo), T(screen_that_does_not_read), T(other_version), T(attach_only), T(environment), T(responsible), T(answers_while_alone), T(ends_a_shell_that_ignores_hangup), T(questions_without_end), T(unwanted), T(bad_arguments), T(login_shell),
-    T(remote_survives), T(remote_exit), T(remote_nobody_there), T(remote_other_version), T(remote_owner), T(remote_silence), T(remote_unread_paste), T(remote_end_races), T(remote_agent), T(remote_secrets), T(remote_list), T(remote_old_notes)};
+    T(remote_survives), T(remote_exit), T(remote_nobody_there), T(remote_other_version), T(remote_owner), T(remote_silence), T(remote_unread_paste), T(remote_end_races), T(remote_agent), T(remote_secrets), T(remote_list), T(remote_try), T(remote_old_notes)};
   int count = sizeof t / sizeof *t, total = 0; pid_t pids[64]; double t0 = now();
   for (int i = 0; i < count; i++) if (!(pids[i] = fork())) { // side by side, each in its own directory
     name = t[i].n; snprintf(dir, sizeof dir, "/tmp/cshold.%d.%d", getppid(), i); double s = now(); if (argc < 3 || !strcmp(argv[2], name)) { t[i].f(); if (!failures) printf("ok %s %.1fs\n", name, now() - s); } rmdir(dir); _exit(failures ? 1 : 0); }
