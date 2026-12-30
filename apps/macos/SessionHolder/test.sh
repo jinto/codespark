@@ -29,7 +29,10 @@ xcrun clang -std=gnu17 -O1 -Wall -o "$OUT/test_remote" test_remote.c &
 for job in $(jobs -p); do wait "$job"; done
 "$OUT/test_state" fixtures/*.vt
 # The sanitizer hoards freed memory, and one test watches the holder's size.
-ASAN_OPTIONS=quarantine_size_mb=1 "$OUT/test_holder" "$OUT/holder" "$@" &
-ASAN_OPTIONS=quarantine_size_mb=1 "$OUT/test_remote" "$OUT/holder" "$@" || failed=1
-wait $! || failed=1   # both, whatever the other says: they run from $OUT
+export ASAN_OPTIONS=quarantine_size_mb=1
+"$OUT/test_holder" "$OUT/holder" "$@" & holder=$!
+# Every test runs at once; a CI runner with three cores can't take both suites together.
+[ "$(sysctl -n hw.ncpu)" -ge 8 ] || { wait $holder || failed=1; holder=; }
+"$OUT/test_remote" "$OUT/holder" "$@" || failed=1
+[ -z "$holder" ] || wait "$holder" || failed=1   # both, whatever the other says: they run from $OUT
 exit ${failed:-0}

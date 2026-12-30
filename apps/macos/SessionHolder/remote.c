@@ -282,9 +282,10 @@ static Event connection(const char *command, char mode, bool may_ask) {
       heard = now();   // after painting: a slow surface is not a dead link
     }
     double t = now();
-    if (ready && t > heard + SILENCE_SECONDS) break;
-    // Long enough to type a password; a server that stalls must not hold the tab for good.
-    if (!ready && tab.known && t > heard + (may_ask ? 8 : 2) * SILENCE_SECONDS) break;
+    if (tab.live && t > heard + SILENCE_SECONDS) break;
+    // The server beats only once there is a shell. Before that: long enough to type a
+    // password, and to start one there; a server that stalls must not hold the tab for good.
+    if (!tab.live && (ready || tab.known) && t > heard + (may_ask && !ready ? 8 : 2) * SILENCE_SECONDS) break;
     if (ready && t > beat) { if (!queued(&to)) enqueue_frame(&to, 'h', "", 0); beat = t + BEAT_SECONDS; }
   }
 over:

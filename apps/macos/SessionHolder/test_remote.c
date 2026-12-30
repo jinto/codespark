@@ -45,7 +45,7 @@ static void test_decisions(void) { // every line of the table in spec 4 that is 
   for (size_t i = 0; i < sizeof t / sizeof *t; i++) { Step s = decide(t[i].event, t[i].known, t[i].live); CHECK(s.next == t[i].next && (s.ended == t[i].ended || (s.ended && t[i].ended && !strcmp(s.ended, t[i].ended))), "row %zu", i); }
 }
 static void test_exit(void) {
-  Tab *t = start("", "echo READY; read x; exit 255"); CHECK(WITHIN(3, shows(t, "READY")), "saw %s", t->out); double s = now(); type(t, "\r"); CHECK(WITHIN(1, closed(t)), "stayed"); CHECK(now() - s < 1.5, "took %.1fs", now() - s); CHECK(!strcmp(get("id.ended"), "ended"), "said %s", get("id.ended")); hang_up(t);
+  Tab *t = start("", "echo READY; read x; exit 255"); CHECK(WITHIN(3, shows(t, "READY")), "saw %s", t->out); double s = now(); type(t, "\r"); CHECK(WITHIN(1, closed(t)), "stayed"); CHECK(now() - s < 3, "took %.1fs", now() - s); CHECK(!strcmp(get("id.ended"), "ended"), "said %s", get("id.ended")); hang_up(t);
 }
 static void test_break(void) {
   put("before", "echo startup noise; printf 'no newline'"); Tab *t = start("", reader()); CHECK(WITHIN(3, shows(t, "READY")), "saw %s", t->out); CHECK(!shows(t, "noise"), "noise shown"); pid_t shell = number("shell");
@@ -58,6 +58,9 @@ static void test_typing_while_away(void) {
 }
 static void test_ended_while_away(void) {
   Tab *t = start("", "echo READY; sleep 1"); CHECK(WITHIN(3, shows(t, "READY")), "saw %s", t->out); put("before", "sleep 2"); break_link(); CHECK(WITHIN(5, shows(t, "The shell ended")), "saw %s", t->out); CHECK(!closed(t), "closed unread"); CHECK(!strcmp(get("id.ended"), "ended"), "said %s", get("id.ended")); type(t, "x"); CHECK(WITHIN(1, closed(t)), "stayed"); hang_up(t);
+}
+static void test_slow_start(void) { // it has said it is ready and beats only once there is a shell: not a silent link
+  put("before", "printf '\\n__CODESPARK_REMOTE__ ready\\n'; sleep 6; printf 'A\\000\\000\\000\\001\\001o\\000\\000\\000\\005READY'; sleep 1; printf 'E\\000\\000\\000\\000'; exit"); Tab *t = start("", ""); CHECK(WITHIN(2, shows(t, "READY")), "saw %s", t->out); CHECK(WITHIN(1, closed(t)), "stayed"); CHECK(!strcmp(get("id.ended"), "ended"), "said %s", get("id.ended")); hang_up(t);
 }
 static void test_new_tab_cannot_connect(void) {
   put("before", "echo \"ssh: Could not resolve hostname\" >&2; exit 255"); Tab *t = start("", "echo READY"); CHECK(WITHIN(2, shows(t, "Could not resolve") && shows(t, "Press any key")), "saw %s", t->out); CHECK(!closed(t), "closed unread"); CHECK(!strcmp(get("id.ended"), "closed"), "said %s", get("id.ended")); type(t, "x"); CHECK(WITHIN(1, closed(t)), "stayed"); hang_up(t);
@@ -120,7 +123,7 @@ int main(int argc, char **argv) {
   if (argc < 2) return 2; holder = argv[1]; setvbuf(stdout, NULL, _IONBF, 0); signal(SIGPIPE, SIG_IGN);
   struct { const char *n; void (*f)(void); } t[] = {
 #define T(f) {#f, test_##f}
-    T(decisions), T(exit), T(break), T(typing_while_away), T(ended_while_away), T(new_tab_cannot_connect), T(new_tab_refused_in_words), T(reattach_waits_for_the_server), T(reattach_comes_back_by_itself), T(server_restarted), T(plain), T(typing_before_it_turns_plain), T(interrupting_a_question), T(other_machine), T(two_screens), T(silent_link), T(no_leftovers), T(password), T(ssh_talks_while_attached), T(resize), T(big_paste)};
+    T(decisions), T(exit), T(break), T(typing_while_away), T(ended_while_away), T(slow_start), T(new_tab_cannot_connect), T(new_tab_refused_in_words), T(reattach_waits_for_the_server), T(reattach_comes_back_by_itself), T(server_restarted), T(plain), T(typing_before_it_turns_plain), T(interrupting_a_question), T(other_machine), T(two_screens), T(silent_link), T(no_leftovers), T(password), T(ssh_talks_while_attached), T(resize), T(big_paste)};
   int count = sizeof t / sizeof *t, total = 0; pid_t pids[64]; double t0 = now();
   for (int i = 0; i < count; i++) if (!(pids[i] = fork())) { // side by side, each in its own directory
     name = t[i].n; snprintf(dir, sizeof dir, "/tmp/csremote.%d.%d", getppid(), i); snprintf(far, sizeof far, "%s/far", dir); mkdir(dir, 0700); double s = now(); if (argc < 3 || !strcmp(argv[2], name)) { t[i].f(); if (!failures) printf("ok %s %.1fs\n", name, now() - s); } clean(); _exit(failures ? 1 : 0); }

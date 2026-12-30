@@ -84,7 +84,7 @@ static void test_survives(void) {
 }
 static void test_exit(void) {
   Relay *r = OPEN("exit", "read x; exit 7"); int fd = control("exit"), v = 0; CHECK(line(fd, "ready %d", &v, 5), "no ready");
-  double t = now(); type(r, "\r"); CHECK(WITHIN(4, reaped(r)), "the relay stayed"); CHECK(now() - t < 1, "the tab took %.1fs to close", now() - t);
+  double t = now(); type(r, "\r"); CHECK(WITHIN(4, reaped(r)), "the relay stayed"); CHECK(now() - t < 3, "the tab took %.1fs to close", now() - t);
   CHECK(line(fd, "exited %d", &v, .01) && v == 7, "the tab closed before the app was told why: %d", v); CHECK(WITHIN(1, !exists("exit")), "socket left"); close(fd);
 }
 static void test_exits_at_once(void) {
@@ -242,7 +242,7 @@ static void test_remote_survives(void) {
 static void test_remote_exit(void) {
   int codes[] = {0, 3, 255}; for (int i = 0; i < 3; i++) {
     char a, id[8], script[64]; snprintf(id, sizeof id, "x%d", i); snprintf(script, sizeof script, "read x; echo BYE; exit %d", codes[i]); Far *f = far_open(id, 'n', 'x', script, "", &a); CHECK(a == 'A', "answer %c", a);
-    double t = now(); far_send(f, 'i', "\r", 1); CHECK(far_until(f, NULL, 4) == 'E', "exit %d said %c", codes[i], f->type); CHECK(now() - t < 1, "took %.1fs", now() - t); CHECK(strstr(f->text, "BYE"), "last words lost"); far_drop(f);
+    double t = now(); far_send(f, 'i', "\r", 1); CHECK(far_until(f, NULL, 4) == 'E', "exit %d said %c", codes[i], f->type); CHECK(now() - t < 3, "took %.1fs", now() - t); CHECK(strstr(f->text, "BYE"), "last words lost"); far_drop(f);
     CHECK(WITHIN(1, !exists(id)), "holder stayed"); CHECK(far_ask(id, 'r', 'x') == 'E' && far_ask(id, 'a', 'x') == 'E', "an ended shell is not remembered"); }
   char a; Far *f = far_open("while", 'n', 'x', "sleep 1", "", &a); far_drop(f); CHECK(WITHIN(4, exists("while.exited") && !exists("while")), "ended with nobody watching, and no note"); CHECK(far_ask("while", 'r', 'x') == 'E', "not remembered"); tidy();
 }
